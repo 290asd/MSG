@@ -2795,7 +2795,9 @@ impl eframe::App for App {
         self.media.poll(&ctx);
         self.handle_messages();
         self.handle_keys(&ctx);
-        self.swipe_back(&ctx);
+        if self.flag("gestures") {
+            self.swipe_back(&ctx);
+        }
         self.snapshot(&ctx);
         self.tick(&ctx);
         self.preload();

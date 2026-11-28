@@ -87,6 +87,10 @@ impl App {
             your files.");
     }
 
+    fn gesture_row(&mut self, ui: &mut egui::Ui) {
+        self.check(ui, "gestures", "Two-finger swipes: to the right goes back, to the left opens the drawer");
+    }
+
     fn back_up(&mut self) {
         match self.store.backup() {
             Ok(file) => self.notice(format!("Backed up to {}", file.display())),
@@ -134,6 +138,10 @@ impl App {
                         }
                     });
                     theme::group(ui, "Backups: choose where they go", |ui| self.backup_rows(ui));
+                    theme::group(ui, "Choices (also in Settings)", |ui| {
+                        self.gesture_row(ui);
+                        self.check(ui, "autoUpdate", "Install new versions when MSG starts");
+                    });
                 });
                 ui.add_space(theme::S6);
                 let start = egui::Button::new(RichText::new("Get started").font(theme::medium(15.0)).color(t.base)).fill(t.accent).min_size(Vec2::new(160.0, 40.0));
@@ -386,6 +394,7 @@ impl App {
 
     fn tab_hotkeys(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.heading("Hotkeys");
+        theme::group(ui, "Touchpad", |ui| self.gesture_row(ui));
         theme::note(ui, "Click a key, then press the new one or a mouse button / the wheel (Delete clears, Esc cancels; the left button can't be bound). Fixed: Enter, F11, Esc, 1–0 (saved searches).");
         // The key being recorded.
         if let Some((id, slot)) = self.recording.clone() {
