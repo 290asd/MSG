@@ -929,6 +929,11 @@ impl App {
                         hydrus::remember(&self.engine, tag, search.slides[search.slides.len() - added..].to_vec());
                     }
                     let empty = search.slides.is_empty() && !search.has_more();
+                    // A page that brought nothing (a front page's Hydrus part failed or was all seen) goes on at once:
+                    // otherwise only scrolling the mosaic asks for more, and an empty mosaic said "No posts".
+                    if added == 0 {
+                        search.load_more(&self.engine, self.tx.clone());
+                    }
                     for w in warnings {
                         self.notice(w);
                     }
