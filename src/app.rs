@@ -383,6 +383,8 @@ pub struct App {
     /// The first card's key, for the picture under the window.
     first_cover: String,
     pub video_error: Option<String>,
+    /// Makes the video player (again, after libmpv was fetched).
+    make_player: Option<Box<dyn Fn() -> Result<Player, String>>>,
     // Testing aid: MSG_SHOT=<png> takes a screenshot after MSG_SHOT_AFTER seconds (default 12) and quits; MSG_SEARCH=<tags> searches at start.
     hook: Option<(std::path::PathBuf, Instant, bool)>,
     // MSG_SCRIPT="18:shot=a,19:next,21:prev,24:shot=b,26:quit" does these at those seconds (shots go to MSG_SHOT_DIR).
@@ -464,16 +466,24 @@ impl App {
             covers_asked: Default::default(),
             first_cover: String::new(),
             video_error: None,
+            make_player: None,
             hook: std::env::var_os("MSG_SHOT").map(|p| (p.into(), Instant::now(), false)),
             script: std::env::var("MSG_SCRIPT").ok().map(|text| {
                 let steps = text.split(',').filter_map(|s| s.split_once(':')).filter_map(|(t, a)| Some((t.trim().parse().ok()?, a.trim().to_string()))).collect();
                 (Instant::now(), steps)
             }),
         };
-        match cc.get_proc_address.as_deref().ok_or_else(|| "no OpenGL".to_string()).and_then(|get| Player::new(get, cc.egui_ctx.clone())) {
+        // Kept, so the player can be made again once a fetched libmpv is here (Msg::VideoReady).
+        let (get, ctx) = (cc.get_proc_address.clone(), cc.egui_ctx.clone());
+        let make_player = move || Player::new(get.as_deref().ok_or_else(|| "no OpenGL".to_string())?, ctx.clone());
+        match make_player() {
             Ok(player) => app.video = Some(player),
             Err(e) => app.video_error = Some(e),
         }
+        if app.video_error.as_deref() == Some(super::video::MISSING) {
+            super::update::install_mpv(&app.engine, app.tx.clone());
+        }
+        app.make_player = Some(Box::new(make_player));
         app.show_tags = app.flag("showTags");
         super::theme::install(&cc.egui_ctx);
         theme::set_motion(&cc.egui_ctx, &app.text("animations"));
@@ -919,6 +929,14 @@ impl App {
     fn handle_messages(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
+                Msg::VideoReady => match self.make_player.as_ref().map(|make| make()) {
+                    Some(Ok(player)) => {
+                        (self.video, self.video_error) = (Some(player), None);
+                        self.notice("Videos play now: libmpv was fetched.");
+                    }
+                    Some(Err(e)) => self.video_error = Some(e),
+                    None => {}
+                },
                 Msg::Suggestions { token, tags } => {
                     if token == self.suggest.token {
                         self.suggest.tags = tags;

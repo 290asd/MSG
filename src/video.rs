@@ -57,17 +57,25 @@ unsafe impl Sync for Api {}
 
 const LIBRARY_NAMES: &[&str] = &["mpv-2.dll", "libmpv-2.dll", "mpv-1.dll"];
 
+/// Where the libmpv MSG fetches from its releases goes (update::install_mpv): not beside the program, whose
+/// folder may be read-only.
+pub fn fetched_library() -> std::path::PathBuf {
+    std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join("MSG").join("libmpv-2.dll")
+}
+
+/// Player::new's error when there is no libmpv; the window then fetches it.
+pub const MISSING: &str = "libmpv isn't on this computer yet. MSG fetches it from its releases when it can, and videos play once it is here.";
+
 impl Api {
     fn load() -> Result<Api, String> {
-        // Next to the program first (that is where a packaged mpv-2.dll is).
+        // Next to the program first (that is where a packaged mpv-2.dll is), then the fetched one, then the system's.
         let mut candidates: Vec<String> = vec![];
         if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())) {
             candidates.extend(LIBRARY_NAMES.iter().map(|n| dir.join(n).to_string_lossy().into_owned()));
         }
+        candidates.push(fetched_library().to_string_lossy().into_owned());
         candidates.extend(LIBRARY_NAMES.iter().map(|n| n.to_string()));
-        let lib = candidates.iter().find_map(|name| unsafe { Library::new(name).ok() }).ok_or_else(|| {
-            format!("libmpv was not found (looked for {}). Videos need it; put it next to the program or install mpv.", LIBRARY_NAMES.join(", "))
-        })?;
+        let lib = candidates.iter().find_map(|name| unsafe { Library::new(name).ok() }).ok_or_else(|| MISSING.to_string())?;
         unsafe {
             macro_rules! sym {
                 ($name:literal) => {

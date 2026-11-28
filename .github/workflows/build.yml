@@ -1,6 +1,6 @@
 # Checks every push to main and every pull request (clippy, tests, known vulnerabilities in the dependencies).
-# On a version tag (v2.0.0, …) it also builds MSG for Windows and attaches the exe and its SHA-256 to that tag's
-# GitHub release (the release is created if it does not exist). Can also be run by hand (Actions → Build → Run workflow).
+# On a version tag (v2.0.0, …) it also builds MSG for Windows and attaches the exe, libmpv and their SHA-256 to that
+# tag's GitHub release (the release is created if it does not exist). Can also be run by hand (Actions → Build → Run workflow).
 # Actions are pinned to commits, not tags, and the toolchain to a version, so a release builds the same way each time.
 name: Build
 
@@ -35,8 +35,10 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --release --locked
-      # libmpv is not bundled: videos need mpv-2.dll next to the exe (see README).
-      - name: Attach MSG.exe to the release
+      # libmpv goes into the release too: the newest LGPL build of zhongfly/mpv-winbuild (which keeps its builds only
+      # for about a month), fetched by MSG when it isn't on the computer (update.rs). libmpv-2.dll.txt names the build,
+      # the licence and the source.
+      - name: Attach MSG.exe and libmpv to the release
         if: inputs.tag != '' || startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
@@ -45,5 +47,12 @@ jobs:
         run: |
           cp target/release/MSG.exe MSG-windows-x64.exe
           sha256sum MSG-windows-x64.exe > MSG-windows-x64.exe.sha256
+          gh release download --repo zhongfly/mpv-winbuild --pattern 'mpv-dev-lgpl-x86_64-2*.7z' --dir mpv
+          7z e mpv/*.7z -ompv libmpv-2.dll -r -y
+          cp mpv/libmpv-2.dll libmpv-2.dll
+          sha256sum libmpv-2.dll > libmpv-2.dll.sha256
+          printf '%s\n' "libmpv-2.dll is from $(basename mpv/*.7z) of https://github.com/zhongfly/mpv-winbuild (its LGPL build)." \
+            "mpv is under the GNU Lesser General Public License 2.1 or later. Source: https://github.com/mpv-player/mpv at the" \
+            "commit in the archive name; the build scripts: https://github.com/zhongfly/mpv-winbuild" > libmpv-2.dll.txt
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "MSG $TAG" --notes "MSG $TAG"
-          gh release upload "$TAG" MSG-windows-x64.exe MSG-windows-x64.exe.sha256 --clobber
+          gh release upload "$TAG" MSG-windows-x64.exe MSG-windows-x64.exe.sha256 libmpv-2.dll libmpv-2.dll.sha256 libmpv-2.dll.txt --clobber

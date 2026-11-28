@@ -82,6 +82,8 @@ pub enum Msg {
     TagGroups(HashMap<String, Map<String, Value>>),
     /// Tags for the word being typed in the search box; `token` tells which typing they answer.
     Suggestions { token: u64, tags: Vec<(String, u64)> },
+    /// libmpv was fetched (update::install_mpv): the window makes the video player now.
+    VideoReady,
 }
 
 /// Asks the sites for tags starting with `word`: together, the most used first. A site that fails is just left out.

@@ -28,7 +28,7 @@ Rule34 needs an API key; the other sites can use one for your own account. Add t
 
 Download `MSG-windows-x64.exe` from [Releases](../../releases). One exe, no installer. It installs new versions from the releases when it starts (turn this off in Settings → About).
 
-For video, put `mpv-2.dll` next to it (64-bit, for example `mpv-dev-lgpl-x86_64` from [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild)).
+Videos need libmpv. MSG fetches it from its releases the first time (an LGPL build from [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild)), or you can put `mpv-2.dll` next to the exe.
 
 Settings and favorites are kept in `%APPDATA%\MSG\settings.json`.
 
@@ -56,4 +56,4 @@ Based on [BooruSlideshow](https://github.com/Chirmaya/BooruSlideshow) 10.6 by Ch
 > Open license to copy/modify/etc. as long as you:
 > - Don't publish under the name "Booru Slideshow" (to reduce name confusion)
 
-That is why MSG has its own name. It also thanks michutsu's [BooruSlideshowElectron](https://github.com/michutsu/BooruSlideshowElectron) (no code from it is used). It includes the [Inter](https://rsms.me/inter/) font (OFL 1.1), [Lucide](https://lucide.dev) icons (ISC) and [egui](https://github.com/emilk/egui) (MIT/Apache-2.0). It loads [libmpv](https://mpv.io/) (LGPL-2.1+) at run time, and libmpv is not included in the download. The full credits are in Settings → About.
+That is why MSG has its own name. It also thanks michutsu's [BooruSlideshowElectron](https://github.com/michutsu/BooruSlideshowElectron) (no code from it is used). It includes the [Inter](https://rsms.me/inter/) font (OFL 1.1), [Lucide](https://lucide.dev) icons (ISC) and [egui](https://github.com/emilk/egui) (MIT/Apache-2.0). It loads [libmpv](https://mpv.io/) (LGPL-2.1+) at run time. libmpv isn't in the exe: it is a file of its own in each release, and `libmpv-2.dll.txt` there names its build and source. The full credits are in Settings → About.
