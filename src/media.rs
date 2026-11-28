@@ -27,8 +27,6 @@ const AT_ONCE: usize = 6;
 // A bigger video isn't fetched ahead: mpv reads it from the site as it plays.
 const MAX_VIDEO: u64 = 200 << 20;
 /// Megabytes of pictures kept on the disk between starts, unless the settings say otherwise.
-pub const DISK_MB: f64 = 1024.0;
-pub const DISK_DAYS: f64 = 30.0;
 // A file of your own asked for as a thumbnail (`thumb`) is shrunk to this when it is decoded; '|' is never in a Windows path.
 const THUMB: &str = "|thumb";
 const THUMB_SIDE: u32 = 640;
@@ -128,7 +126,7 @@ fn disk_dir() -> PathBuf {
 }
 
 pub fn disk_limit(store: &super::store::Store) -> u64 {
-    let mb = store.get("diskCacheMB").and_then(|v| v.as_f64()).unwrap_or(DISK_MB);
+    let mb = store.number("diskCacheMB");
     (mb.max(0.0) as u64) << 20
 }
 
@@ -141,7 +139,7 @@ fn disk_path(url: &str) -> PathBuf {
 
 /// How long a kept picture may go unused (`diskCacheDays`, 0 = no limit).
 pub fn disk_max_age(store: &super::store::Store) -> Option<Duration> {
-    let days = store.get("diskCacheDays").and_then(|v| v.as_f64()).unwrap_or(DISK_DAYS);
+    let days = store.number("diskCacheDays");
     (days >= 1.0).then(|| Duration::from_secs(days as u64 * 86_400))
 }
 

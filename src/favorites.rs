@@ -185,7 +185,7 @@ pub fn top_artists(items: &[Slide], skip: &HashSet<String>, limit: usize) -> Vec
 /// Faves or unfaves on e621 too, when the app does. Only failures are told.
 pub fn sync_e621(engine: &Engine, tx: &Sender<Msg>, slide: &Slide, faved: bool) {
     let store = &engine.store;
-    if slide.site_id != "E621" || store.get("syncE621Favorites").and_then(|v| v.as_bool()) == Some(false) {
+    if slide.site_id != "E621" || !store.flag("syncE621Favorites") {
         return;
     }
     let (Some(login), Some(key)) = (store.string("e621Login"), store.string("e621ApiKey")) else { return };
@@ -246,7 +246,7 @@ const CATEGORIES: [&str; 9] = ["general", "artist", "contributor", "copyright", 
 /// A tag e621 doesn't list counts as general. Sends post id → categories; nothing if a request fails.
 pub fn fetch_tag_groups(engine: &Engine, tx: Sender<Msg>, items: &[Slide]) {
     let posts: Vec<(String, String)> = items.iter().filter(|s| lacks_tag_groups(s)).map(|s| (super::slide::id_text(&s.id), s.tags.clone())).collect();
-    if posts.is_empty() || engine.store.get("e621TagCategories") == Some(Value::Bool(false)) {
+    if posts.is_empty() || !engine.store.flag("e621TagCategories") {
         return;
     }
     let engine = engine.clone();

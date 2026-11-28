@@ -129,8 +129,19 @@ impl Store {
         read(self.data.lock().unwrap().get(key))
     }
 
+    /// A setting that is on or off; one never set is its default (`DEFAULT_ON`).
     pub fn flag(&self, key: &str) -> bool {
-        matches!(self.get(key), Some(Value::Bool(true)))
+        self.get(key).and_then(|v| v.as_bool()).unwrap_or(DEFAULT_ON.contains(&key))
+    }
+
+    /// A number setting; one never set (or not a number) is its default (`number_default`).
+    pub fn number(&self, key: &str) -> f64 {
+        let value = match self.get(key) {
+            Some(Value::Number(n)) => n.as_f64(),
+            Some(Value::String(s)) => s.trim().parse().ok(),
+            _ => None,
+        };
+        value.unwrap_or_else(|| number_default(key))
     }
 
     pub fn string(&self, key: &str) -> Option<String> {
@@ -138,6 +149,28 @@ impl Store {
             Some(Value::String(s)) if !s.is_empty() => Some(s),
             _ => None,
         }
+    }
+}
+
+// Every setting's default, in one place for the window, the Settings page and the background jobs.
+// A flag not listed here is off.
+const DEFAULT_ON: &[&str] = &[
+    "autoFitSlide", "e621TagCategories", "hydrusFavorites", "includeGifs", "includeImages", "includeSafe",
+    "includeWebms", "mosaicFirst", "quickCards", "showDownloadButton", "showThumbs", "slideTick", "spinLogo",
+    "storeHistory", "syncE621Favorites", "useLocalCopies", "videoAutoplay",
+];
+
+/// A number not listed here is 0.
+fn number_default(key: &str) -> f64 {
+    match key {
+        "autoFollowArtists" => 10.0,
+        "diskCacheDays" => 30.0,
+        "diskCacheMB" => 1024.0,
+        "readingThumbWidth" => 220.0,
+        "secondsPerSlide" => 6.0,
+        "thumbHeight" => 42.0,
+        "videoVolume" => 0.5,
+        _ => 0.0,
     }
 }
 
@@ -156,6 +189,22 @@ mod tests {
         let text = r#"{"b":1,"a":{"z":1,"y":2}}"#;
         let value: serde_json::Value = serde_json::from_str(text).unwrap();
         assert_eq!(serde_json::to_string(&value).unwrap(), text);
+    }
+
+    // A setting never set reads as its default; a set one as itself, also a number saved as text.
+    #[test]
+    fn defaults() {
+        let dir = std::env::temp_dir().join("msg-native-defaults");
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = super::Store::load(dir.clone(), dir.join("none")).unwrap();
+        assert!(store.flag("spinLogo") && !store.flag("offlineMode"));
+        assert_eq!((store.number("secondsPerSlide"), store.number("hydrusHomeDays")), (6.0, 0.0));
+        store.data.lock().unwrap().insert("spinLogo".into(), false.into());
+        store.data.lock().unwrap().insert("secondsPerSlide".into(), " 2.5".into());
+        assert!(!store.flag("spinLogo"));
+        assert_eq!(store.number("secondsPerSlide"), 2.5);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // A settings.json that doesn't parse is put aside, never written over.

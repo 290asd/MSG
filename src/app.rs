@@ -474,7 +474,7 @@ impl App {
             Ok(player) => app.video = Some(player),
             Err(e) => app.video_error = Some(e),
         }
-        app.show_tags = app.flag("showTags", false);
+        app.show_tags = app.flag("showTags");
         super::theme::install(&cc.egui_ctx);
         theme::set_motion(&cc.egui_ctx, &app.text("animations"));
         app.apply_theme(&cc.egui_ctx);
@@ -502,25 +502,21 @@ impl App {
 
     // ---------- settings ----------
 
-    pub fn flag(&self, key: &str, default: bool) -> bool {
-        self.store.get(key).and_then(|v| v.as_bool()).unwrap_or(default)
+    pub fn flag(&self, key: &str) -> bool {
+        self.store.flag(key)
     }
 
     pub fn text(&self, key: &str) -> String {
         self.store.get(key).and_then(|v| v.as_str().map(String::from)).unwrap_or_default()
     }
 
-    pub fn number(&self, key: &str, default: f64) -> f64 {
-        match self.store.get(key) {
-            Some(Value::Number(n)) => n.as_f64().unwrap_or(default),
-            Some(Value::String(s)) => s.trim().parse().unwrap_or(default),
-            _ => default,
-        }
+    pub fn number(&self, key: &str) -> f64 {
+        self.store.number(key)
     }
 
     /// How many of the artists with the most favorites the reading list follows by itself (0 = none).
     pub fn auto_follow_limit(&self) -> f64 {
-        self.number("autoFollowArtists", 10.0)
+        self.number("autoFollowArtists")
     }
 
     /// The front page is the reading list's mosaic, unless the quick search cards were chosen.
@@ -540,7 +536,7 @@ impl App {
 
     /// Searches open as a mosaic, not straight as a slideshow.
     pub fn mosaic_first(&self) -> bool {
-        self.flag("mosaicFirst", true)
+        self.flag("mosaicFirst")
     }
 
     pub fn set(&self, key: &str, value: Value) {
@@ -566,7 +562,7 @@ impl App {
     }
 
     pub fn refresh_copies(&mut self) {
-        self.copies = if self.flag("useLocalCopies", true) { downloads::local_copies(&self.store) } else { HashMap::new() };
+        self.copies = if self.flag("useLocalCopies") { downloads::local_copies(&self.store) } else { HashMap::new() };
     }
 
     /// Settings that change what the background job or the lists depend on.
@@ -576,7 +572,7 @@ impl App {
     }
 
     pub fn rebuild_favorites(&mut self) {
-        let offline = self.flag("offlineMode", false);
+        let offline = self.flag("offlineMode");
         let copies = &self.copies;
         self.fav.rebuild(&|s| !offline || downloads::display_url(copies, &s.file_url) != s.file_url);
     }
@@ -747,7 +743,7 @@ impl App {
         self.reading_list = false;
         self.cur[Mode::Slideshow as usize] = 0;
         self.shown_at = None;
-        if self.flag("storeHistory", true) && !text.is_empty() && only.is_none() {
+        if self.flag("storeHistory") && !text.is_empty() && only.is_none() {
             let mut history: Vec<Value> = self.store.get("searchHistory").and_then(|v| v.as_array().cloned()).unwrap_or_default();
             history.retain(|h| h.as_str() != Some(text));
             history.push(json!(text));
@@ -1124,7 +1120,7 @@ impl App {
             "forward10" => self.move_by(10),
             "playPause" => self.playing = !self.playing,
             "autoFit" => {
-                let v = !self.flag("autoFitSlide", true);
+                let v = !self.flag("autoFitSlide");
                 self.set("autoFitSlide", json!(v));
             }
             "openSource" => self.open_source(),
@@ -1224,8 +1220,8 @@ impl App {
     /// `preview`: a mosaic tile's video, played muted and looped. Its player address differs from the slide's
     /// (`PREVIEW`), so the slideshow loads the same video again with its own settings.
     fn sync_video(&mut self, wanted: Option<String>, preview: bool) {
-        let (mut autoplay, mut to_end, hardware) = (self.flag("videoAutoplay", true), self.flag("playVideosToEnd", false), self.flag("videoHwdec", false));
-        let (volume, mut muted) = (self.number("videoVolume", 0.5), self.flag("videoAutoMute", false) || self.flag("videoMuted", false));
+        let (mut autoplay, mut to_end, hardware) = (self.flag("videoAutoplay"), self.flag("playVideosToEnd"), self.flag("videoHwdec"));
+        let (volume, mut muted) = (self.number("videoVolume"), self.flag("videoAutoMute") || self.flag("videoMuted"));
         if preview {
             (autoplay, to_end, muted) = (true, false, true);
         }
@@ -1265,7 +1261,7 @@ impl App {
         if self.shown_index != Some(here) {
             self.shown_index = Some(here);
             self.shown_at = None;
-            if self.flag("slideTick", true) {
+            if self.flag("slideTick") {
                 crate::tick::play();
             }
         }
@@ -1284,7 +1280,7 @@ impl App {
         }
         let Some(at) = self.shown_at else { return };
         // A video that is played to the end moves on when it has ended.
-        if is_video && self.flag("playVideosToEnd", false) {
+        if is_video && self.flag("playVideosToEnd") {
             if let Some(player) = &mut self.video {
                 // Right after a load mpv still answers for the previous file (or for none), so the first moment doesn't count.
                 if player.status().ended && at.elapsed() >= Duration::from_secs(1) {
@@ -1298,7 +1294,7 @@ impl App {
             }
         }
         let failed = matches!(self.media.get(&url), Some(State::Failed(_)));
-        let wait = if failed { Duration::from_secs(1) } else { Duration::from_secs_f64(self.number("secondsPerSlide", 6.0).max(1.0)) };
+        let wait = if failed { Duration::from_secs(1) } else { Duration::from_secs_f64(self.number("secondsPerSlide").max(1.0)) };
         if at.elapsed() >= wait {
             self.move_by(1);
         } else {
@@ -1397,7 +1393,7 @@ impl App {
                 self.toggle_follow(&tags);
             }
         }
-        if self.flag("searchSortMenu", false) {
+        if self.flag("searchSortMenu") {
             self.sort_menu(ui);
         }
     }
@@ -1540,7 +1536,7 @@ impl App {
             return;
         }
         self.suggest.waiting = None;
-        if !self.flag("offlineMode", false) {
+        if !self.flag("offlineMode") {
             session::suggest_tags(&self.engine, self.tx.clone(), session::ticked_sites(&self.store), word, self.suggest.token);
         }
     }
@@ -1567,7 +1563,7 @@ impl App {
         let card = egui::Rect::from_min_max(column.min + Vec2::splat(RAIL_MARGIN), egui::pos2(column.left() + RAIL_MARGIN + RAIL_W, column.bottom() - RAIL_MARGIN));
         glass::panel(ui, card, glass::bar(&ctx));
         let logo = egui::Rect::from_center_size(egui::pos2(card.center().x, card.top() + 24.0), Vec2::new(66.0, 44.0));
-        logo::paint(ui.painter(), logo, logo::angle(&ctx, self.flag("spinLogo", true), ui.rect_contains_pointer(card)), t);
+        logo::paint(ui.painter(), logo, logo::angle(&ctx, self.flag("spinLogo"), ui.rect_contains_pointer(card)), t);
         let (settings, pools) = (self.show_settings, self.show_pools && !self.show_settings);
         let favorites = self.mode == Mode::Favorites && !pools && !settings;
         let items = [(icon::HOME, "Home", "home", self.on_home()), (icon::POOLS, "Pools", "openPools", pools), (icon::HEART, "Favorites", "openFavorites", favorites), (icon::SETTINGS, "Settings", "openSettings", settings)];
@@ -1636,12 +1632,12 @@ impl App {
         });
         theme::shine(ui, &shine.response);
         let shine = ui.menu_button((theme::glyph(icon::FILTERS, 14.0), if compact { "" } else { "Filters" }), |ui| {
-            for (key, default, label) in [
-                ("includeImages", true, "Images"), ("includeGifs", true, "GIFs"), ("includeWebms", true, "Videos"),
-                ("includeSafe", true, "Safe"), ("includeQuestionable", false, "Questionable"), ("includeExplicit", false, "Explicit"),
-                ("includeDupes", false, "Include duplicates"),
+            for (key, label) in [
+                ("includeImages", "Images"), ("includeGifs", "GIFs"), ("includeWebms", "Videos"),
+                ("includeSafe", "Safe"), ("includeQuestionable", "Questionable"), ("includeExplicit", "Explicit"),
+                ("includeDupes", "Include duplicates"),
             ] {
-                let mut on = self.flag(key, default);
+                let mut on = self.flag(key);
                 if ui.checkbox(&mut on, label).changed() {
                     self.set(key, json!(on));
                 }
@@ -1717,7 +1713,7 @@ impl App {
     /// The strip of the next slides: 4:3, as high as its top edge is dragged.
     fn thumb_strip(&mut self, ui: &mut egui::Ui) {
         let i = self.idx();
-        let size = Vec2::new(4.0 / 3.0, 1.0) * self.number("thumbHeight", 42.0) as f32;
+        let size = Vec2::new(4.0 / 3.0, 1.0) * self.number("thumbHeight") as f32;
         // As many as fit (and two more, for the scrolling), so only those are loaded.
         let fit = (ui.available_width() / (size.x + 8.0)).ceil() as usize + 2;
         let thumbs: Vec<(usize, String)> = self.list().iter().enumerate().skip(i + 1).take(fit).map(|(n, s)| (n, s.preview_file_url.clone())).collect();
@@ -1786,7 +1782,7 @@ impl App {
         let room = right - left - 2.0 * theme::S4;
         let center = (left + right) / 2.0;
         let (mut pause, mut seek, mut audio) = (None, None, false);
-        let (mut volume, mut muted) = (self.number("videoVolume", 0.5), self.flag("videoMuted", false));
+        let (mut volume, mut muted) = (self.number("videoVolume"), self.flag("videoMuted"));
         // Each part floats on its own, centred. The buttons are at the bottom and the same width always, so that nothing
         // above them can move them: the thumbnails next, and a video's controls last, as they come and go.
         let float = |name: &str, y: f32| egui::Area::new(egui::Id::new(("player", name))).order(egui::Order::Middle).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(egui::pos2(center, y)).interactable(k > 0.5);
@@ -1821,7 +1817,7 @@ impl App {
                     let what = if self.mode == Mode::Favorites { "Favorites".to_string() } else if self.reading_list { "Reading list".to_string() } else { self.search.as_ref().map_or(String::new(), |s| s.text.clone()) };
                     // In places of their own: more digits don't change the width.
                     ui.add_sized([84.0, 28.0], egui::Label::new(RichText::new(counter).font(theme::medium(12.5))).truncate()).on_hover_text(what);
-                    let mut secs = self.number("secondsPerSlide", 6.0);
+                    let mut secs = self.number("secondsPerSlide");
                     if ui.add_sized([58.0, 28.0], egui::DragValue::new(&mut secs).range(1.0..=600.0).suffix(" s")).on_hover_text("Seconds per slide").changed() {
                         self.set("secondsPerSlide", json!(secs));
                     }
@@ -1830,8 +1826,8 @@ impl App {
         });
         let mut covers = buttons.response.rect;
         y -= buttons.response.rect.height() + theme::S2;
-        if self.flag("showThumbs", true) {
-            let height = self.number("thumbHeight", 42.0) as f32;
+        if self.flag("showThumbs") {
+            let height = self.number("thumbHeight") as f32;
             let width = (7.0 * (height * 4.0 / 3.0 + theme::S2) - theme::S2).min(room - 16.0);
             let thumbs = float("thumbnails", y).show(ctx, |ui| {
                 ui.set_opacity(k);
@@ -1943,7 +1939,7 @@ impl App {
         ui.separator();
         // What can be done with the slide.
         ui.horizontal(|ui| {
-            if self.flag("showDownloadButton", true) && theme::icon_button(ui, icon::DOWNLOAD, "Download", false).clicked() {
+            if self.flag("showDownloadButton") && theme::icon_button(ui, icon::DOWNLOAD, "Download", false).clicked() {
                 self.download_current();
             }
             if theme::icon_button(ui, icon::POST, "Open the post in the browser", false).clicked() {
@@ -1953,11 +1949,11 @@ impl App {
                 self.show_tags = !self.show_tags;
                 self.set("showTags", json!(self.show_tags));
             }
-            let thumbs = self.flag("showThumbs", true);
+            let thumbs = self.flag("showThumbs");
             if theme::icon_button(ui, icon::THUMBS, "Thumbnails of the next slides", thumbs).clicked() {
                 self.set("showThumbs", json!(!thumbs));
             }
-            let fit = self.flag("autoFitSlide", true);
+            let fit = self.flag("autoFitSlide");
             if theme::icon_button(ui, icon::FIT, "Fit the picture to the window", fit).clicked() {
                 self.set("autoFitSlide", json!(!fit));
             }
@@ -2106,7 +2102,7 @@ impl App {
         match self.media.get(&url) {
             Some(State::Ready(picture)) => {
                 let size = Vec2::new(picture.size[0] as f32, picture.size[1] as f32);
-                let scale = if self.flag("autoFitSlide", true) { (rect.width() / size.x).min(rect.height() / size.y) } else { 1.0 };
+                let scale = if self.flag("autoFitSlide") { (rect.width() / size.x).min(rect.height() / size.y) } else { 1.0 };
                 showing = url.clone();
                 place = self.zoom_place(ui, &response, rect, size * scale, scale);
             }
@@ -2254,7 +2250,7 @@ impl App {
     /// The slides around the current one, one window-height apart, while the strip moves.
     fn strip(&mut self, ui: &egui::Ui, rect: egui::Rect) {
         let page = rect.height() + ROLL_GAP;
-        let fit = self.flag("autoFitSlide", true);
+        let fit = self.flag("autoFitSlide");
         let idx = self.idx() as i64;
         let near: Vec<(i64, Slide)> = (-2..=2i64).filter_map(|o| Some((o, self.list().get(usize::try_from(idx + o).ok()?)?.clone()))).collect();
         for (o, slide) in near {
@@ -2306,7 +2302,7 @@ impl App {
             return;
         }
         let searching = self.search.as_ref().is_some_and(|s| s.loading);
-        let cards = !searching && self.search.is_none() && self.flag("quickCards", true) && self.quick_cards(ui, rect);
+        let cards = !searching && self.search.is_none() && self.flag("quickCards") && self.quick_cards(ui, rect);
         if !cards {
             let text = if searching { "Searching…" } else { "Type a search above." };
             ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(18.0), t.text2);
@@ -2346,13 +2342,13 @@ impl App {
         // A picture is at least this tall for its width, so that the glass plate fits on it.
         let ratios: Vec<f32> = cards.iter().map(|c| self.covers.get(&c.3).filter(|s| s.width > 0 && s.height > 0).map_or(0.8, |s| (s.height as f32 / s.width as f32).max(0.6))).collect();
         self.zoom_mosaic(ui);
-        let target = (self.number("readingThumbWidth", 220.0) as f32).max(260.0);
+        let target = (self.number("readingThumbWidth") as f32).max(260.0);
         let (cells, total, column) = masonry(&ratios, rect.width() - theme::S2, target);
         let big = column * ui.ctx().pixels_per_point() > 200.0;
         let t = tok(ui.ctx());
         let mut run = None;
         let mut ask = Vec::new();
-        let offline = self.flag("offlineMode", false);
+        let offline = self.flag("offlineMode");
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             egui::ScrollArea::vertical().id_salt("saved searches").auto_shrink(false).show_viewport(ui, |ui, viewport| {
                 ui.set_height(total);

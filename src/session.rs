@@ -29,15 +29,15 @@ impl Engine {
 }
 
 pub fn config(store: &Store) -> Config {
-    let flag = |key: &str, default: bool| store.get(key).and_then(|v| v.as_bool()).unwrap_or(default);
+    let flag = |key: &str| store.flag(key);
     let text = |key: &str| store.string(key).unwrap_or_default();
     Config {
-        images: flag("includeImages", true),
-        gifs: flag("includeGifs", true),
-        videos: flag("includeWebms", true),
-        explicit: flag("includeExplicit", false),
-        questionable: flag("includeQuestionable", false),
-        safe: flag("includeSafe", true),
+        images: flag("includeImages"),
+        gifs: flag("includeGifs"),
+        videos: flag("includeWebms"),
+        explicit: flag("includeExplicit"),
+        questionable: flag("includeQuestionable"),
+        safe: flag("includeSafe"),
         blacklist: text("blacklist").split_whitespace().map(String::from).collect(),
         derpibooru_key: text("derpibooruApiKey"),
         tantabus_key: text("tantabusApiKey"),

@@ -354,7 +354,7 @@ async fn upload(engine: &Engine, base: &str, slide: &Slide) -> Result<String, St
 /// After faving or unfaving in MSG, the same in Hydrus (when it is set up and `hydrusFavorites` isn't off).
 /// Only failures are told.
 pub fn sync(engine: &Engine, tx: &Sender<Msg>, slide: &Slide, faved: bool) {
-    if base(&engine.store).is_none() || engine.store.get("hydrusFavorites").and_then(|v| v.as_bool()) == Some(false) {
+    if base(&engine.store).is_none() || !engine.store.flag("hydrusFavorites") {
         return;
     }
     let (engine, tx, slide) = (engine.clone(), tx.clone(), slide.clone());
@@ -368,7 +368,7 @@ pub fn sync(engine: &Engine, tx: &Sender<Msg>, slide: &Slide, faved: bool) {
 
 /// Days the front page is kept in Hydrus (`hydrusHomeDays`, 0 = off).
 fn home_days(store: &Store) -> u64 {
-    store.get("hydrusHomeDays").and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0) as u64
+    store.number("hydrusHomeDays").max(0.0) as u64
 }
 
 /// The tags the front pages are kept under in Hydrus: the reading list, and Hottest by its period.

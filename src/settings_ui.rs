@@ -2,7 +2,7 @@
 use super::app::{App, Mode, Tab, TOP_INSET};
 use super::hotkeys::{self, ACTIONS};
 use super::logo;
-use super::media::{self, State};
+use super::media::State;
 use super::sites::Site;
 use super::slide::{MediaType, Slide};
 use super::theme::{self, icon, tok};
@@ -38,8 +38,8 @@ impl App {
         }
     }
 
-    fn check(&mut self, ui: &mut egui::Ui, key: &str, default: bool, label: &str) -> bool {
-        let mut on = self.flag(key, default);
+    fn check(&mut self, ui: &mut egui::Ui, key: &str, label: &str) -> bool {
+        let mut on = self.flag(key);
         let changed = theme::row(ui, label, |ui| theme::toggle(ui, &mut on).changed());
         if changed {
             self.set(key, json!(on));
@@ -81,7 +81,7 @@ impl App {
                 ui.set_max_width(ui.available_width().min(560.0));
                 ui.add_space(theme::S6 * 2.0);
                 let (logo, _) = ui.allocate_exact_size(Vec2::new(144.0, 96.0), egui::Sense::hover());
-                logo::paint(ui.painter(), logo, logo::angle(ui.ctx(), self.flag("spinLogo", true), true), t);
+                logo::paint(ui.painter(), logo, logo::angle(ui.ctx(), self.flag("spinLogo"), true), t);
                 ui.add_space(theme::S3);
                 ui.label(RichText::new("Welcome to MSG").font(theme::semibold(24.0)));
                 if let Some(text) = &imported {
@@ -190,11 +190,11 @@ impl App {
                 self.set("animations", json!(speed));
                 theme::set_motion(ctx, speed);
             }
-            self.check(ui, "spinLogo", true, "Turn the logo");
+            self.check(ui, "spinLogo", "Turn the logo");
         });
         theme::group(ui, "Mosaic", |ui| {
-            self.check(ui, "mosaicFirst", true, "Open searches and favorites as a mosaic (off: straight to the slideshow)");
-            self.check(ui, "mosaicDates", false, "Divide mosaics by date");
+            self.check(ui, "mosaicFirst", "Open searches and favorites as a mosaic (off: straight to the slideshow)");
+            self.check(ui, "mosaicDates", "Divide mosaics by date");
         });
     }
 
@@ -210,7 +210,7 @@ impl App {
             if let Some(n) = theme::row(ui, "Hottest of the last", |ui| theme::choice(ui, &["Day", "Week", "Month", "Year"], chosen)) {
                 self.set("hotPeriod", json!(periods[n]));
             }
-            self.check(ui, "quickCards", true, "Saved searches on the front page");
+            self.check(ui, "quickCards", "Saved searches on the front page");
             let mut limit = self.auto_follow_limit();
             let hover = "The artists you have the most favorites from, two at least. Each one adds about half a second to loading the mosaic. An artist you stop following stays out.";
             if theme::row(ui, "Artists the mosaic follows automatically (0 = off)", |ui| ui.add(egui::DragValue::new(&mut limit).range(0.0..=100.0).speed(0.2).fixed_decimals(0)).on_hover_text(hover).changed()) {
@@ -227,8 +227,8 @@ impl App {
             if let Some(n) = theme::row(ui, "Clicking a tag", |ui| theme::choice(ui, &["Searches for it", "Adds it to the search"], if add { 1 } else { 0 })) {
                 self.set("tagClick", json!(if n == 1 { "add" } else { "replace" }));
             }
-            self.check(ui, "searchSortMenu", false, "Sort menu with the search");
-            self.check(ui, "storeHistory", true, "Remember my searches");
+            self.check(ui, "searchSortMenu", "Sort menu with the search");
+            self.check(ui, "storeHistory", "Remember my searches");
             theme::row(ui, "Searches remembered so far", |ui| {
                 if theme::button(ui, "Clear the history").clicked() {
                     self.set("searchHistory", json!([]));
@@ -270,8 +270,8 @@ impl App {
                     super::hydrus::check(&self.engine, &self.tx);
                 }
             });
-            self.check(ui, "hydrusFavorites", true, "Keep favorites in Hydrus too");
-            let mut days = self.number("hydrusHomeDays", 0.0);
+            self.check(ui, "hydrusFavorites", "Keep favorites in Hydrus too");
+            let mut days = self.number("hydrusHomeDays");
             let hover = "The front page's posts are downloaded by Hydrus and shown from there first the next time, then the sites. Older ones go to Hydrus's trash when MSG starts (not favorites). 0 = off.";
             if theme::row(ui, "Keep the front page in Hydrus (days)", |ui| ui.add(egui::DragValue::new(&mut days).range(0.0..=365.0)).on_hover_text(hover).changed()) {
                 self.set("hydrusHomeDays", json!(days.round()));
@@ -300,7 +300,7 @@ impl App {
         });
         theme::note(ui, "Your own Hydrus client (services → manage services → client api, like http://192.168.1.10:45869), with a key that may import URLs and files, edit tags and ratings, and search. Tick Hydrus under Sites to search it: nothing goes to the boorus, and system:favorites finds your favorites. A favorite is sent there with its tags and links and liked on \"favourites\"; unfaving only takes the like away.");
         theme::group(ui, "e621", |ui| {
-            self.check(ui, "e621TagCategories", true, "Read the tag categories (artist, species …)");
+            self.check(ui, "e621TagCategories", "Read the tag categories (artist, species …)");
         });
         theme::note(ui, "e621 no longer sends them with the posts, so they cost a request for each post you look at and for new favorites. They show the artist and sort the tags, and following artists automatically needs them. Turn off on a slow connection.");
     }
@@ -308,32 +308,32 @@ impl App {
     fn tab_slideshow(&mut self, ui: &mut egui::Ui) {
         ui.heading("Slideshow");
         theme::group(ui, "Pictures", |ui| {
-            let mut secs = self.number("secondsPerSlide", 6.0);
+            let mut secs = self.number("secondsPerSlide");
             if theme::row(ui, "Seconds per slide", |ui| ui.add(egui::DragValue::new(&mut secs).range(1.0..=600.0)).changed()) {
                 self.set("secondsPerSlide", json!(secs));
             }
-            self.check(ui, "autoFitSlide", true, "Fit the picture to the window (off: at most its own size)");
-            self.check(ui, "showDownloadButton", true, "Show the Download button");
-            self.check(ui, "slideTick", true, "Tick on each slide change");
+            self.check(ui, "autoFitSlide", "Fit the picture to the window (off: at most its own size)");
+            self.check(ui, "showDownloadButton", "Show the Download button");
+            self.check(ui, "slideTick", "Tick on each slide change");
         });
         theme::group(ui, "Videos", |ui| {
-            self.check(ui, "playVideosToEnd", false, "Play videos to the end before moving on");
-            self.check(ui, "videoAutoplay", true, "Play videos automatically");
-            self.check(ui, "videoAutoMute", false, "Start videos muted");
-            self.check(ui, "videoHwdec", false, "Decode videos with the graphics card (lighter, but some videos show streaks and dots; applies to the next video)");
+            self.check(ui, "playVideosToEnd", "Play videos to the end before moving on");
+            self.check(ui, "videoAutoplay", "Play videos automatically");
+            self.check(ui, "videoAutoMute", "Start videos muted");
+            self.check(ui, "videoHwdec", "Decode videos with the graphics card (lighter, but some videos show streaks and dots; applies to the next video)");
         });
     }
 
     fn tab_filtering(&mut self, ui: &mut egui::Ui) {
         ui.heading("Filtering");
         theme::group(ui, "Kinds", |ui| {
-            for (key, default, label) in [("includeImages", true, "Images"), ("includeGifs", true, "GIFs"), ("includeWebms", true, "Videos"), ("includeDupes", false, "Include duplicates (same md5)")] {
-                self.check(ui, key, default, label);
+            for (key, label) in [("includeImages", "Images"), ("includeGifs", "GIFs"), ("includeWebms", "Videos"), ("includeDupes", "Include duplicates (same md5)")] {
+                self.check(ui, key, label);
             }
         });
         theme::group(ui, "Ratings", |ui| {
-            for (key, default, label) in [("includeSafe", true, "Safe"), ("includeQuestionable", false, "Questionable"), ("includeExplicit", false, "Explicit")] {
-                self.check(ui, key, default, label);
+            for (key, label) in [("includeSafe", "Safe"), ("includeQuestionable", "Questionable"), ("includeExplicit", "Explicit")] {
+                self.check(ui, key, label);
             }
         });
         theme::note(ui, "Applies to the next search. None of the ratings on: no rating filter.");
@@ -478,26 +478,26 @@ impl App {
             });
         });
         theme::group(ui, "Offline copies (in the background, into the download folder)", |ui| {
-            if self.check(ui, "autoDownloadFavorites", false, "Download every favorite") {
+            if self.check(ui, "autoDownloadFavorites", "Download every favorite") {
                 self.settings_changed();
             }
-            if self.check(ui, "autoDownloadPools", false, "Download every saved pool (needs e621)") {
+            if self.check(ui, "autoDownloadPools", "Download every saved pool (needs e621)") {
                 self.settings_changed();
             }
-            if self.check(ui, "useLocalCopies", true, "Use downloaded copies when they are on the disk") {
+            if self.check(ui, "useLocalCopies", "Use downloaded copies when they are on the disk") {
                 self.refresh_copies();
             }
-            if self.check(ui, "offlineMode", false, "Offline mode: nothing from the internet, only your folders and the downloads") {
+            if self.check(ui, "offlineMode", "Offline mode: nothing from the internet, only your folders and the downloads") {
                 self.settings_changed();
             }
         });
         theme::group(ui, "Picture cache", |ui| {
-            let mut mb = self.number("diskCacheMB", media::DISK_MB);
+            let mut mb = self.number("diskCacheMB");
             let hover = "Pictures from the sites are kept on the disk and open at once the next time. The oldest go when MSG starts, if there are more. 0 = nothing is kept.";
             if theme::row(ui, "Pictures kept on disk between starts (MB)", |ui| ui.add(egui::DragValue::new(&mut mb).range(0.0..=100000.0).speed(10.0)).on_hover_text(hover).changed()) {
                 self.set("diskCacheMB", json!(mb.round()));
             }
-            let mut days = self.number("diskCacheDays", media::DISK_DAYS);
+            let mut days = self.number("diskCacheDays");
             let hover = "A kept picture that hasn't been shown for this many days goes when MSG starts. 0 = no time limit.";
             ui.add_enabled_ui(mb >= 1.0, |ui| {
                 if theme::row(ui, "Keep unused pictures for (days)", |ui| ui.add(egui::DragValue::new(&mut days).range(0.0..=3650.0)).on_hover_text(hover).changed()) {
@@ -518,7 +518,7 @@ impl App {
             if !self.progress.is_empty() {
                 ui.label(RichText::new(&self.progress).weak());
             }
-            self.check(ui, "syncE621Favorites", true, "Also fave and unfave on e621 (needs the e621 username and API key)");
+            self.check(ui, "syncE621Favorites", "Also fave and unfave on e621 (needs the e621 username and API key)");
             theme::row(ui, "Download all favorites being shown", |ui| {
                 if theme::button(ui, "Stop").clicked() {
                     self.downloader.cancel_bulk();
@@ -572,7 +572,7 @@ impl App {
 
     fn tab_about(&mut self, ui: &mut egui::Ui) {
         let (logo, _) = ui.allocate_exact_size(Vec2::new(240.0, 160.0), egui::Sense::hover());
-        logo::paint(ui.painter(), logo, logo::angle(ui.ctx(), self.flag("spinLogo", true), true), tok(ui.ctx()));
+        logo::paint(ui.painter(), logo, logo::angle(ui.ctx(), self.flag("spinLogo"), true), tok(ui.ctx()));
         ui.heading(format!("MSG {}", env!("CARGO_PKG_VERSION")));
         theme::group(ui, "", |ui| {
             ui.add_space(theme::S2);
@@ -724,7 +724,7 @@ impl App {
     pub fn zoom_mosaic(&mut self, ui: &egui::Ui) {
         let zoom = ui.input(|i| i.zoom_delta());
         if zoom != 1.0 {
-            self.set("readingThumbWidth", json!((self.number("readingThumbWidth", 220.0) * zoom as f64).clamp(100.0, 600.0)));
+            self.set("readingThumbWidth", json!((self.number("readingThumbWidth") * zoom as f64).clamp(100.0, 600.0)));
         }
     }
 
@@ -784,7 +784,7 @@ impl App {
             } else if self.search.as_ref().is_some_and(|s| s.loading) {
                 // The posts are still being read: a mosaic of silhouettes that the pictures will fill.
                 const SHAPES: [f32; 8] = [1.4, 0.75, 1.0, 1.25, 0.66, 1.5, 0.9, 1.1];
-                let target = self.number("readingThumbWidth", 220.0) as f32;
+                let target = self.number("readingThumbWidth") as f32;
                 let shapes: Vec<f32> = SHAPES.iter().cycle().take(200).copied().collect();
                 let (cells, _, _) = masonry(&shapes, rect.width() - theme::S2, target);
                 for cell in cells.iter().map(|c| c.translate(rect.min.to_vec2())).filter(|c| c.intersects(rect)) {
@@ -799,11 +799,11 @@ impl App {
             ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(16.0), tok(ui.ctx()).text2);
             return;
         }
-        let target = self.number("readingThumbWidth", 220.0) as f32;
+        let target = self.number("readingThumbWidth") as f32;
         // A list read again starts from the top.
         let generation = if favorites { self.fav_view } else { self.search.as_ref().map_or(0, |s| s.generation) };
         // The days are read again only when the list changes, not on every frame.
-        let dates = self.flag("mosaicDates", false).then(|| {
+        let dates = self.flag("mosaicDates").then(|| {
             let key = egui::Id::new(("mosaic days", self.mode as usize, generation, ratios.len()));
             ui.ctx().data(|d| d.get_temp::<std::sync::Arc<(Vec<usize>, Vec<Option<chrono::NaiveDate>>)>>(key)).unwrap_or_else(|| {
                 let days: Vec<_> = self.list().iter().map(post_day).collect();
@@ -981,7 +981,7 @@ impl App {
                         ui.label(RichText::new(if loading { "Loading…".to_string() } else { format!("{count} posts") }).small().weak());
                     }
                     ui.spacing_mut().slider_width = 100.0;
-                    let mut size = self.number("readingThumbWidth", 220.0);
+                    let mut size = self.number("readingThumbWidth");
                     if ui.add(egui::Slider::new(&mut size, 100.0..=600.0).show_value(false)).on_hover_text("Picture size").changed() {
                         self.set("readingThumbWidth", json!(size));
                     }
