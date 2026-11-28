@@ -47,6 +47,8 @@ const HOT_QUERY: &str = "order:score hot:";
 pub const FRONT_PAGES: [&str; 3] = ["reading", "hot", "search"];
 /// How long typing has to pause before the sites are asked for tags.
 const SUGGEST_WAIT: Duration = Duration::from_millis(180);
+/// The player's address for a mosaic tile's muted preview (see `sync_video`).
+pub const PREVIEW: &str = "preview|";
 
 /// The search box's list: tags for the word being typed, or the earlier searches.
 #[derive(Default)]
@@ -371,6 +373,10 @@ pub struct App {
     ambient: (String, String, Instant),
     pub pool_filter: String,
     pub video: Option<Player>,
+    /// The mosaic's gif or video under the pointer (its file) and since when; the video is played in its tile,
+    /// muted, by the slideshow's player (`preview_video`, read by `tick` on the next frame).
+    pub hover_motion: Option<(String, f64)>,
+    pub preview_video: Option<String>,
     /// The saved searches' and the history's covers by `sites|tags`; each is asked once, when its card is on the screen.
     covers: HashMap<String, Slide>,
     covers_asked: std::collections::HashSet<String>,
@@ -452,6 +458,8 @@ impl App {
             ambient: (String::new(), String::new(), Instant::now()),
             pool_filter: String::new(),
             video: None,
+            hover_motion: None,
+            preview_video: None,
             covers: HashMap::new(),
             covers_asked: Default::default(),
             first_cover: String::new(),
@@ -1208,12 +1216,17 @@ impl App {
     // ---------- the slideshow clock ----------
 
     /// Starts the video of the slide being shown (and stops it when another kind of slide comes up).
-    fn sync_video(&mut self, wanted: Option<String>) {
-        let (autoplay, to_end, hardware) = (self.flag("videoAutoplay", true), self.flag("playVideosToEnd", false), self.flag("videoHwdec", false));
-        let (volume, muted) = (self.number("videoVolume", 0.5), self.flag("videoAutoMute", false) || self.flag("videoMuted", false));
+    /// `preview`: a mosaic tile's video, played muted and looped. Its player address differs from the slide's
+    /// (`PREVIEW`), so the slideshow loads the same video again with its own settings.
+    fn sync_video(&mut self, wanted: Option<String>, preview: bool) {
+        let (mut autoplay, mut to_end, hardware) = (self.flag("videoAutoplay", true), self.flag("playVideosToEnd", false), self.flag("videoHwdec", false));
+        let (volume, mut muted) = (self.number("videoVolume", 0.5), self.flag("videoAutoMute", false) || self.flag("videoMuted", false));
+        if preview {
+            (autoplay, to_end, muted) = (true, false, true);
+        }
         let Some(player) = self.video.as_mut() else { return };
         match wanted {
-            Some(url) if player.url != url => {
+            Some(url) if player.url != if preview { format!("{PREVIEW}{url}") } else { url.clone() } => {
                 let referer = super::net::web_url(&url).and_then(|u| super::net::referer_for(&u));
                 player.set_volume(volume, muted);
                 player.set_hwdec(hardware);
@@ -1224,7 +1237,7 @@ impl App {
                 };
                 let key = super::hydrus::key_for(&self.store, &url).map(|key| format!("{}: {key}", super::hydrus::KEY_HEADER));
                 player.load(file.as_deref().unwrap_or(&url), referer, key.as_deref(), !to_end, autoplay);
-                player.url = url;
+                player.url = if preview { format!("{PREVIEW}{url}") } else { url };
             }
             None => player.stop(),
             _ => {}
@@ -1235,7 +1248,10 @@ impl App {
         // A page over the slideshow: the video stops and the slide's clock starts over afterwards.
         let current = if self.covered() { None } else { self.current() };
         let wanted = current.as_ref().filter(|s| s.media_type == MediaType::Video).map(|s| self.copies_or(&s.file_url));
-        self.sync_video(wanted);
+        // Only while the mosaic is the page on top; it asks again on every frame it is drawn.
+        let preview = self.preview_video.take().filter(|_| self.show_mosaic && !self.show_settings && !self.show_pools);
+        let previewing = wanted.is_none() && preview.is_some();
+        self.sync_video(wanted.or(preview), previewing);
         let Some(slide) = current else {
             self.shown_index = None;
             return;

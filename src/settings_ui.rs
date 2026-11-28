@@ -874,13 +874,16 @@ impl App {
                     }
                 }
             }
-            let mut hovered_post = None;
+            let (mut hovered_post, mut hover_motion) = (None, None);
             for (n, cell) in cells.iter().enumerate().filter(|(_, c)| c.intersects(viewport)) {
                 let tile = cell.translate(origin);
                 // What the tile needs of its post, without a copy of the post on every frame.
                 let hovered = ui.rect_contains_pointer(tile);
                 let slide = &self.list()[n];
                 let (video, url, faved) = (slide.media_type == MediaType::Video, url_of(slide), self.fav.contains(slide));
+                let gif = slide.media_type == MediaType::Gif;
+                // A gif or video under the pointer moves in its tile (after a moment, so a pass over the mosaic loads nothing).
+                let motion = (hovered && (video || gif)).then(|| super::downloads::display_url(&self.copies, &slide.file_url));
                 let artist = if hovered { artist_of(slide) } else { None };
                 if hovered && super::favorites::lacks_tag_groups(slide) {
                     hovered_post = Some(slide.clone());
@@ -893,6 +896,28 @@ impl App {
                     if fade == 0.0 { 1.0 } else { ((now - at - delay) / fade).clamp(0.0, 1.0) as f32 }
                 });
                 let response = self.tile_in(ui, tile, id, &url, veil);
+                if let Some(file) = motion {
+                    const WAIT: f64 = 0.3;
+                    let since = self.hover_motion.as_ref().filter(|(f, _)| *f == file).map_or(now, |(_, at)| *at);
+                    if now - since < WAIT {
+                        ctx.request_repaint_after(std::time::Duration::from_secs_f64(WAIT - (now - since)));
+                    } else if gif {
+                        self.media.request(&self.engine, &file);
+                        if let Some(State::Ready(p)) = self.media.get(&file) {
+                            let elapsed = std::time::Duration::from_secs_f64(now - since - WAIT);
+                            super::app::paint_fit(ui, tile, &p.frame_at(elapsed).texture, p.size, 1.0, TILE_RADIUS as f32);
+                            if let Some(next) = p.next_frame_in(elapsed) {
+                                ctx.request_repaint_after(next);
+                            }
+                        }
+                    } else {
+                        self.preview_video = Some(file.clone());
+                        if let Some(player) = self.video.as_ref().filter(|p| p.url == format!("{}{file}", super::app::PREVIEW)) {
+                            player.paint(ui, tile);
+                        }
+                    }
+                    hover_motion = Some((file, since));
+                }
                 if !favorites && faved {
                     ui.painter().rect_stroke(tile, TILE_RADIUS, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
                 }
@@ -905,6 +930,8 @@ impl App {
                 }
                 if video {
                     theme::badge(ui, egui::Rect::from_min_size(tile.min + Vec2::splat(6.0), Vec2::splat(24.0)), theme::glyph_text(icon::PLAY), theme::icon_font(12.0), egui::Color32::WHITE);
+                } else if gif {
+                    theme::badge(ui, egui::Rect::from_min_size(tile.min + Vec2::splat(6.0), Vec2::new(34.0, 24.0)), "GIF".into(), theme::semibold(11.0), egui::Color32::WHITE);
                 }
                 if hovered {
                     let corner = egui::Rect::from_min_size(egui::pos2(tile.right() - 34.0, tile.top() + 6.0), Vec2::splat(28.0));
@@ -926,6 +953,7 @@ impl App {
                 }
             }
             self.hovered_post = hovered_post;
+            self.hover_motion = hover_motion;
         });
         if near_end && !favorites {
             self.load_more();
