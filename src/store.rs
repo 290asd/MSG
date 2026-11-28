@@ -150,6 +150,53 @@ impl Store {
             _ => None,
         }
     }
+
+    /// Where the daily backups go: the folder the user chose (`backupFolder`), or `backups` beside settings.json.
+    pub fn backup_folder(&self) -> PathBuf {
+        self.string("backupFolder").map_or_else(|| self.file.with_file_name("backups"), PathBuf::from)
+    }
+
+    /// Today's backup, unless there is one already.
+    pub fn backup_daily(&self) -> Result<(), String> {
+        if !self.backup_folder().join(backup_name()).exists() {
+            self.backup()?;
+        }
+        Ok(())
+    }
+
+    /// Copies the settings with the favorites into the backup folder as settings-<date>.json, without the keys
+    /// (the folder may be a cloud's), and keeps the newest `BACKUPS`. Fails with the folder and the reason.
+    pub fn backup(&self) -> Result<PathBuf, String> {
+        let folder = self.backup_folder();
+        let fail = |e: std::io::Error| format!("{} ({e})", folder.display());
+        std::fs::create_dir_all(&folder).map_err(fail)?;
+        let mut data = self.data.lock().unwrap().clone();
+        for key in SECRETS {
+            data.remove(key);
+        }
+        let file = folder.join(backup_name());
+        let tmp = file.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec(&data).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &file)).map_err(fail)?;
+        // Only MSG's own backups go (the folder may hold other things): settings-YYYY-MM-DD.json.
+        let mut ours: Vec<PathBuf> = std::fs::read_dir(&folder).map_err(fail)?.filter_map(|e| Some(e.ok()?.path()))
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.len() == 24 && n.starts_with("settings-") && n.ends_with(".json")))
+            .collect();
+        ours.sort();
+        for old in ours.iter().rev().skip(BACKUPS) {
+            let _ = std::fs::remove_file(old);
+        }
+        Ok(file)
+    }
+}
+
+/// The API and access keys: left out of the backups.
+pub const SECRETS: [&str; 6] = ["e621ApiKey", "derpibooruApiKey", "tantabusApiKey", "gelbApiKey", "rule34ApiKey", "hydrusKey"];
+
+/// How many daily backups are kept.
+const BACKUPS: usize = 7;
+
+fn backup_name() -> String {
+    format!("settings-{}.json", chrono::Local::now().format("%Y-%m-%d"))
 }
 
 // Every setting's default, in one place for the window, the Settings page and the background jobs.
@@ -221,6 +268,32 @@ mod tests {
         assert!(store.first_run);
         store.flush();
         assert_eq!(std::fs::read(dir.join("settings.json")).unwrap(), b"{}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A backup leaves the keys out, keeps the newest seven of its own and nothing else is touched.
+    #[test]
+    fn backups() {
+        let dir = std::env::temp_dir().join("msg-native-backup");
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = super::Store::load(dir.clone(), dir.join("none")).unwrap();
+        let folder = dir.join("copies");
+        std::fs::create_dir_all(&folder).unwrap();
+        for day in 1..=8 {
+            std::fs::write(folder.join(format!("settings-2020-01-0{day}.json")), b"{}").unwrap();
+        }
+        std::fs::write(folder.join("notes.json"), b"mine").unwrap();
+        for (key, value) in [("backupFolder", folder.to_str().unwrap()), ("e621ApiKey", "secret"), ("e621Login", "me")] {
+            store.data.lock().unwrap().insert(key.into(), value.into());
+        }
+        let file = store.backup().unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\"e621Login\":\"me\"") && !text.contains("secret"));
+        let mut left: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left.len(), 8, "seven backups and notes.json: {left:?}");
+        assert!(left.contains(&"notes.json".to_string()) && !left.contains(&"settings-2020-01-02.json".to_string()));
+        drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

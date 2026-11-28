@@ -486,6 +486,13 @@ impl App {
         std::thread::spawn(move || media::trim_disk_cache(limit, max_age));
         app.downloader.schedule(Duration::from_secs(15));
         hydrus::expire(&app.engine);
+        let (engine, tx) = (app.engine.clone(), app.tx.clone());
+        std::thread::spawn(move || {
+            if let Err(e) = engine.store.backup_daily() {
+                let _ = tx.send(Msg::Notice(format!("Today's backup failed: {e}")));
+                engine.wake();
+            }
+        });
         if app.auto_follow_limit() > 0.0 {
             favorites::fetch_tag_groups(&app.engine, app.tx.clone(), &app.fav.items);
         }

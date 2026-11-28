@@ -58,6 +58,41 @@ impl App {
         rfd::FileDialog::new().set_title(title).pick_folder().map(|p| p.to_string_lossy().into_owned())
     }
 
+    /// Where the daily backups go, and a backup now (the welcome page and Downloads & storage).
+    fn backup_rows(&mut self, ui: &mut egui::Ui) {
+        let default = self.text("backupFolder").is_empty();
+        let folder = if default { "%APPDATA%\\MSG\\backups (default)".to_string() } else { self.store.backup_folder().display().to_string() };
+        theme::row(ui, folder, |ui| {
+            if theme::button(ui, "Back up now").clicked() {
+                self.back_up();
+            }
+            if theme::button(ui, "Choose…").clicked() {
+                if let Some(path) = self.pick_folder("Choose the backup folder") {
+                    self.set("backupFolder", json!(path));
+                    self.back_up();
+                }
+            }
+            if !default && theme::button(ui, "Default").clicked() {
+                self.set("backupFolder", json!(""));
+                self.back_up();
+            }
+        });
+        theme::note(ui, "Every day MSG copies your favorites, follows and settings here and keeps the 7 newest. API keys are left out. \
+            To restore one, close MSG and copy it over settings.json in %APPDATA%\\MSG.");
+        theme::note(ui, "A folder that a cloud service syncs (OneDrive, Google Drive, Dropbox, Proton Drive…) keeps the copies \
+            if this computer breaks. Keep in mind that commercial cloud services usually scan what you store (for malware and for \
+            content against their rules), may remove files or close an account they think breaks their terms, and hand data to \
+            the authorities when asked. End-to-end encrypted ones (for example Proton Drive, Tresorit, Filen or MEGA) can't read \
+            your files.");
+    }
+
+    fn back_up(&mut self) {
+        match self.store.backup() {
+            Ok(file) => self.notice(format!("Backed up to {}", file.display())),
+            Err(e) => self.notice(format!("Couldn't back up to {e}")),
+        }
+    }
+
     /// The welcome page of the first start: the basics in a few lines, and whether the BooruSlideshow settings came along.
     pub fn onboarding_page(&mut self, ui: &mut egui::Ui) {
         let t = tok(ui.ctx());
@@ -97,6 +132,7 @@ impl App {
                             ui.add_space(10.0);
                         }
                     });
+                    theme::group(ui, "Backups: choose where they go", |ui| self.backup_rows(ui));
                 });
                 ui.add_space(theme::S6);
                 let start = egui::Button::new(RichText::new("Get started").font(theme::medium(15.0)).color(t.base)).fill(t.accent).min_size(Vec2::new(160.0, 40.0));
@@ -477,6 +513,7 @@ impl App {
                 }
             });
         });
+        theme::group(ui, "Backups", |ui| self.backup_rows(ui));
         theme::group(ui, "Offline copies (in the background, into the download folder)", |ui| {
             if self.check(ui, "autoDownloadFavorites", "Download every favorite") {
                 self.settings_changed();
