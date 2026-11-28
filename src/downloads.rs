@@ -6,7 +6,7 @@ use super::session::{Engine, Msg};
 use crate::store::Store;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::Write;
+use tokio::io::AsyncWriteExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc::Sender, Arc, Mutex};
@@ -27,12 +27,14 @@ async fn download_file(engine: &Engine, url: &str, path: &Path) -> Result<Outcom
     }
     let mut response = net::get(&engine.client, &engine.store, url, Duration::from_secs(600)).await?;
     let part = PathBuf::from(format!("{}.part", path.to_string_lossy()));
-    let mut file = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+    // tokio's file, so a slow disk doesn't hold up one of the four threads every other request needs.
+    let mut file = tokio::fs::File::create(&part).await.map_err(|e| e.to_string())?;
     while let Some(chunk) = response.chunk().await.map_err(|_| "network error".to_string())? {
-        file.write_all(&chunk).map_err(|e| e.to_string())?;
+        file.write_all(&chunk).await.map_err(|e| e.to_string())?;
     }
+    file.flush().await.map_err(|e| e.to_string())?;
     drop(file);
-    std::fs::rename(&part, path).map_err(|e| e.to_string())
+    tokio::fs::rename(&part, path).await.map_err(|e| e.to_string())
         .map(|_| Outcome::Downloaded)
 }
 
