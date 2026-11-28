@@ -486,6 +486,11 @@ impl App {
         std::thread::spawn(move || media::trim_disk_cache(limit, max_age));
         app.downloader.schedule(Duration::from_secs(15));
         hydrus::expire(&app.engine);
+        super::update::clean_up();
+        // Not on the first start: the welcome page lets the user say no first (and the exe is new anyway).
+        if app.flag("autoUpdate") && !app.store.first_run {
+            super::update::install_latest(&app.engine, app.tx.clone());
+        }
         let (engine, tx) = (app.engine.clone(), app.tx.clone());
         std::thread::spawn(move || {
             if let Err(e) = engine.store.backup_daily() {

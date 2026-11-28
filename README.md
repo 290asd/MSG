@@ -26,7 +26,7 @@ Rule34 needs an API key; the other sites can use one for your own account. Add t
 
 ## Install
 
-Download `MSG-windows-x64.exe` from [Releases](../../releases). One exe, no installer.
+Download `MSG-windows-x64.exe` from [Releases](../../releases). One exe, no installer. It installs new versions from the releases when it starts (turn this off in Settings → About).
 
 For video, put `mpv-2.dll` next to it (64-bit, for example `mpv-dev-lgpl-x86_64` from [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild)).
 

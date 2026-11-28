@@ -618,6 +618,10 @@ impl App {
             ui.hyperlink_to("Source", "https://github.com/290asd/MSG");
             ui.add_space(theme::S2);
         });
+        theme::group(ui, "Updates", |ui| {
+            self.check(ui, "autoUpdate", "Install new versions when MSG starts");
+            theme::note(ui, "From the releases on GitHub, checked against their SHA-256. The new version starts the next time you open MSG.");
+        });
         theme::group(ui, "Licenses", |ui| {
             ui.add_space(theme::S2);
             ui.label("Original license (Chirmaya): open license to copy/modify as long as it is not published under the name \"Booru Slideshow\".");

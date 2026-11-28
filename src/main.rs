@@ -19,6 +19,7 @@ mod sites;
 mod slide;
 mod theme;
 mod tick;
+mod update;
 mod video;
 mod store;
 
