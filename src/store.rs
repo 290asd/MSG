@@ -174,9 +174,15 @@ impl Store {
         for key in SECRETS {
             data.remove(key);
         }
+        let write = |path: PathBuf, bytes: &[u8]| {
+            let tmp = path.with_extension("tmp");
+            std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path))
+        };
         let file = folder.join(backup_name());
-        let tmp = file.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec(&data).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &file)).map_err(fail)?;
+        write(file.clone(), &serde_json::to_vec(&data).unwrap_or_default()).map_err(fail)?;
+        for (name, table) in lists_as_csv(&data) {
+            write(folder.join(name), table.as_bytes()).map_err(fail)?;
+        }
         // Only MSG's own backups go (the folder may hold other things): settings-YYYY-MM-DD.json.
         let mut ours: Vec<PathBuf> = std::fs::read_dir(&folder).map_err(fail)?.filter_map(|e| Some(e.ok()?.path()))
             .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.len() == 24 && n.starts_with("settings-") && n.ends_with(".json")))
@@ -197,6 +203,36 @@ const BACKUPS: usize = 7;
 
 fn backup_name() -> String {
     format!("settings-{}.json", chrono::Local::now().format("%Y-%m-%d"))
+}
+
+/// The favorites and the follows as tables, for a spreadsheet or another program (the newest only).
+fn lists_as_csv(data: &Map<String, Value>) -> [(&'static str, String); 2] {
+    let text = |v: &Value, key: &str| match &v[key] {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    };
+    let list = |key: &str| data.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+    let favorites = list("personalListItems").into_iter().map(|f| ["siteId", "viewableWebsitePostUrl", "fileUrl", "md5", "date", "tags"].map(|k| text(&f, k)));
+    let following = list("readingList").into_iter().map(|r| {
+        let sites = r["sites"].as_array().map(|s| s.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        [text(&r, "tags"), sites, if r["auto"] == true { "yes".into() } else { String::new() }]
+    });
+    [
+        ("favorites.csv", csv(["site", "post", "file", "md5", "date", "tags"], favorites)),
+        ("following.csv", csv(["tags", "sites", "auto"], following)),
+    ]
+}
+
+/// With a byte order mark, so Excel reads it as UTF-8.
+fn csv<const N: usize>(header: [&str; N], rows: impl Iterator<Item = [String; N]>) -> String {
+    let field = |f: &String| if f.contains(['"', ',', '\n', '\r']) { format!("\"{}\"", f.replace('"', "\"\"")) } else { f.clone() };
+    let mut out = format!("\u{FEFF}{}\r\n", header.join(","));
+    for row in rows {
+        out += &row.iter().map(field).collect::<Vec<_>>().join(",");
+        out += "\r\n";
+    }
+    out
 }
 
 // Every setting's default, in one place for the window, the Settings page and the background jobs.
@@ -286,12 +322,17 @@ mod tests {
         for (key, value) in [("backupFolder", folder.to_str().unwrap()), ("e621ApiKey", "secret"), ("e621Login", "me")] {
             store.data.lock().unwrap().insert(key.into(), value.into());
         }
+        store.data.lock().unwrap().insert("personalListItems".into(), serde_json::json!([{"siteId": "E621", "id": 7, "md5": "ab", "tags": "say_\"hi\",x"}]));
+        store.data.lock().unwrap().insert("readingList".into(), serde_json::json!([{"tags": "wolf", "sites": ["E621", "DANBOORU"], "auto": true}]));
         let file = store.backup().unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("\"e621Login\":\"me\"") && !text.contains("secret"));
+        let table = |name: &str| std::fs::read_to_string(folder.join(name)).unwrap();
+        assert_eq!(table("favorites.csv"), "\u{FEFF}site,post,file,md5,date,tags\r\nE621,,,ab,,\"say_\"\"hi\"\",x\"\r\n");
+        assert_eq!(table("following.csv"), "\u{FEFF}tags,sites,auto\r\nwolf,E621 DANBOORU,yes\r\n");
         let mut left: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
-        assert_eq!(left.len(), 8, "seven backups and notes.json: {left:?}");
+        assert_eq!(left.len(), 10, "seven backups, the two tables and notes.json: {left:?}");
         assert!(left.contains(&"notes.json".to_string()) && !left.contains(&"settings-2020-01-02.json".to_string()));
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
