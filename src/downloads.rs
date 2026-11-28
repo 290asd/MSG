@@ -202,18 +202,11 @@ impl Downloader {
     }
 }
 
-// e621's API from here, logged in, in e621's turn (net::turn).
+// e621's API from here, logged in (net::get), in e621's turn (net::turn).
 pub async fn e621_json(engine: &Engine, path_and_query: &str) -> Result<Value, String> {
     let url = format!("https://e621.net{path_and_query}");
     net::turn(&url).await;
-    let mut request = engine.client.get(url).timeout(Duration::from_secs(30));
-    if let (Some(login), Some(key)) = (engine.store.string("e621Login"), engine.store.string("e621ApiKey")) {
-        request = request.basic_auth(login, Some(key));
-    }
-    let response = request.send().await.map_err(|_| "e621 didn't answer".to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("e621 answered {}", response.status().as_u16()));
-    }
+    let response = net::get(&engine.client, &engine.store, &url, Duration::from_secs(30)).await.map_err(|e| format!("e621: {e}"))?;
     let answer: Value = serde_json::from_slice(&response.bytes().await.map_err(|_| "e621 didn't answer".to_string())?).map_err(|_| "e621 sent something that isn't JSON".to_string())?;
     Ok(if path_and_query.starts_with("/posts.json") { super::sites::e621_old_posts(answer) } else { answer })
 }

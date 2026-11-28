@@ -545,7 +545,10 @@ impl App {
     }
 
     pub fn notice(&mut self, text: impl Into<String>) {
-        self.notices.push((text.into(), Instant::now()));
+        let text = text.into();
+        // The same line again (each followed search on a site that failed) shows once, from now.
+        self.notices.retain(|(t, _)| *t != text);
+        self.notices.push((text, Instant::now()));
         if self.notices.len() > 4 {
             self.notices.remove(0);
         }

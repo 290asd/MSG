@@ -45,7 +45,8 @@ fn gap(host: &str) -> Duration {
     }
 }
 
-/// When a site says it is busy or that we ask too often (421 Moebooru, 429, 503), it gets nothing for this long.
+/// When a site says it is busy or that we ask too often (421 Moebooru, 429, 503), or Cloudflare asks for a browser
+/// check (CHALLENGE), it gets nothing for this long.
 const HOLD_BACK: Duration = Duration::from_secs(30);
 
 // Each site's next free turn.
@@ -118,6 +119,15 @@ fn describe(e: reqwest::Error) -> String {
     }
 }
 
+/// The error when Cloudflare's protection (e621, Danbooru) takes a request for a bot and sends its challenge page
+/// instead of an answer. MSG can't pass one, so it says so, instead of "HTTP 403".
+pub const CHALLENGE: &str = "Cloudflare took the request for a bot and asked for a browser check, which MSG can't pass. Try again in a while";
+
+/// Cloudflare marks its challenge pages with this header, whatever their status (403, 503).
+pub fn is_challenge(headers: &header::HeaderMap) -> bool {
+    headers.get("cf-mitigated").is_some_and(|v| v == "challenge")
+}
+
 /// A GET with the site's Referer. Fails with "offline" in offline mode.
 pub async fn get(client: &Client, store: &Store, url: &str, timeout: Duration) -> Result<reqwest::Response, String> {
     if store.flag("offlineMode") {
@@ -145,12 +155,13 @@ pub async fn get(client: &Client, store: &Store, url: &str, timeout: Duration) -
     let response = request.send().await.map_err(describe)?;
     let status = response.status();
     if !status.is_success() {
-        if matches!(status.as_u16(), 421 | 429 | 503) {
+        let challenge = is_challenge(response.headers());
+        if challenge || matches!(status.as_u16(), 421 | 429 | 503) {
             if let Some(host) = url.host_str() {
                 hold_back(&mut NEXT.lock().unwrap(), host, Instant::now());
             }
         }
-        return Err(format!("HTTP {}", status.as_u16()));
+        return Err(if challenge { CHALLENGE.into() } else { format!("HTTP {}", status.as_u16()) });
     }
     Ok(response)
 }
@@ -208,5 +219,22 @@ mod tests {
         assert_eq!(take(&mut next, "yande.re", now + HOLD_BACK), None);
         hold_back(&mut next, "yande.re", now);
         assert_eq!(take(&mut next, "yande.re", now), Some(HOLD_BACK + half));
+    }
+
+    #[test]
+    fn a_cloudflare_check_is_named_and_holds_the_site_back() {
+        use std::io::{Read, Write};
+        // A site that answers with Cloudflare's challenge page.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]);
+            let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\ncf-mitigated: challenge\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        });
+        let store = Store::load(std::env::temp_dir().join("msg-native-net"), std::env::temp_dir().join("msg-native-net-legacy")).unwrap();
+        let answer = tokio::runtime::Runtime::new().unwrap().block_on(get(&client(), &store, &format!("http://127.0.0.1:{port}/"), Duration::from_secs(5)));
+        assert_eq!(answer.err().as_deref(), Some(CHALLENGE));
+        assert!(take(&mut NEXT.lock().unwrap(), "127.0.0.1", Instant::now()).is_some());
     }
 }

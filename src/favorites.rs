@@ -201,6 +201,7 @@ pub fn sync_e621(engine: &Engine, tx: &Sender<Msg>, slide: &Slide, faved: bool) 
         let message = match request.basic_auth(login, Some(key)).timeout(Duration::from_secs(30)).send().await {
             // 422: already a favorite; 404: wasn't one. Both mean e621 is as wanted.
             Ok(r) if r.status().is_success() || r.status().as_u16() == 422 || (!faved && r.status().as_u16() == 404) => return,
+            Ok(r) if net::is_challenge(r.headers()) => format!("Couldn't {} on e621: {}.", if faved { "fave" } else { "unfave" }, net::CHALLENGE),
             Ok(r) if matches!(r.status().as_u16(), 401 | 403) => format!("e621 didn't accept the username and API key ({}). Check them in Settings → Sites & accounts.", r.status().as_u16()),
             Ok(r) => format!("Couldn't {} on e621 (error {}).", if faved { "fave" } else { "unfave" }, r.status().as_u16()),
             Err(_) => format!("Couldn't reach e621 to {} the post.", if faved { "fave" } else { "unfave" }),
