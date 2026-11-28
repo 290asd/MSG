@@ -62,6 +62,7 @@ Vanhat versiot ovat vain git-historiassa, eikä niitä kehitetä: Electron (tagi
 - CI (päätös 12.11.2026) ajaa jokaisesta pushista mainiin ja PR:stä `cargo audit`, `cargo clippy -- -D warnings` ja `cargo test`, kaikki `--locked`. Actionit on kiinnitetty commit-SHA:han ja Rust versioon 1.98.1; päivitä ne käsin. Aja `cargo audit` ja clippy paikallisesti ennen julkaisua.
 - MSG kirjoittaa paniikit tiedostoon `crash.txt` datakansiossa (`%APPDATA%\MSG`).
 - Julkaisu ei sisällä käyttäjän suosikkeja, asetuksia tai API-avaimia. Ne ovat koneen datakansiossa, ja uusi kone alkaa tyhjästä.
+- **Kuvakaappaukset** (`img/screenshots`, README; päätös 29.11.2026): uusimpaan julkaisuun. Niissä on vain generoituja testikuvia (Pillow) ja käyttäjän omia valokuvia kansiosta `Pictures\uudet taustakuvat`. Käyttäjä antoi luvan julkaista valokuvat vain tämän projektin GitHubissa, joten README kertoo, ettei niitä saa käyttää muualla. Ei koskaan booru-sivustojen kuvia, ihmisiä tai rekisterikilpiä. Valokuvat tallennetaan uudelleen ilman EXIF-tietoja. Kuvat otetaan testiasetuksilla (`APPDATA` testikansioon, `sitesToSearch = {"LOCL": true}`, `localFolders` = esittelykansio, `MSG_SEARCH=*`, `MSG_SCRIPT` ja `size=1600x1000`), jotta käyttäjänimeä sisältäviä polkuja ei näy. Ne pienennetään 1600 px:n JPG:iksi.
 - Paikalliset buildit (`target/`) ovat `.gitignore`ssa.
 
 ## Työtapa

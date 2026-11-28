@@ -24,6 +24,18 @@ Native Windows, written in Rust with [egui](https://github.com/emilk/egui). Base
 
 Rule34 needs an API key; the other sites can use one for your own account. Add them in Settings.
 
+## Screenshots
+
+![The mosaic](img/screenshots/mosaic.jpg)
+
+![The slideshow with the drawer open](img/screenshots/slideshow.jpg)
+
+![The Aero theme](img/screenshots/mosaic-aero.jpg)
+
+![The welcome page](img/screenshots/welcome.jpg)
+
+The screenshots show generated test pictures and the maintainer's own photos. The photos are not under the project's licence and may not be used elsewhere.
+
 ## Install
 
 Download `MSG-windows-x64.exe` from [Releases](../../releases). One exe, no installer. It installs new versions from the releases when it starts (turn this off in Settings → About).
