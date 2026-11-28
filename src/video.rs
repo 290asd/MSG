@@ -160,6 +160,8 @@ impl Player {
                 (api.terminate_destroy)(handle);
                 return Err("mpv could not start".into());
             }
+            // `ctx` points at this stack variable. That is enough: libmpv (render_gl.h) calls get_proc_address
+            // only inside mpv_render_context_create, below. eframe lends the lookup, so it can't be leaked.
             let lookup: &dyn Fn(&CStr) -> *const c_void = get_proc_address;
             let mut init = OpenglInit { get_proc_address: Some(get_proc), ctx: &lookup as *const _ as *mut c_void };
             let mut api_type = *b"opengl\0";
