@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 /// How many of the next slides are loaded ahead (their thumbnails, and the first few pictures).
 const AHEAD: usize = 12;
 const BEHIND: usize = 3;
+/// How many pictures that can't be loaded are passed over in a row before the slideshow stops on one.
+const SKIP_RUN: u32 = 20;
 /// How long a removal from the favorites waits for the second press.
 const UNFAVE_WAIT: Duration = Duration::from_secs(4);
 /// How long (seconds) the player stays after the pointer stops.
@@ -385,6 +387,10 @@ pub struct App {
     pub video_error: Option<String>,
     /// Makes the video player (again, after libmpv was fetched).
     make_player: Option<Box<dyn Fn() -> Result<Player, String>>>,
+    /// The way the last move went (1 or -1): a picture that can't be loaded is passed over the same way.
+    step: i64,
+    /// Pictures passed over in a row (tick, SKIP_RUN).
+    skipped: u32,
     // Testing aid: MSG_SHOT=<png> takes a screenshot after MSG_SHOT_AFTER seconds (default 12) and quits; MSG_SEARCH=<tags> searches at start.
     hook: Option<(std::path::PathBuf, Instant, bool)>,
     // MSG_SCRIPT="18:shot=a,19:next,21:prev,24:shot=b,26:quit" does these at those seconds (shots go to MSG_SHOT_DIR).
@@ -467,6 +473,8 @@ impl App {
             first_cover: String::new(),
             video_error: None,
             make_player: None,
+            step: 1,
+            skipped: 0,
             hook: std::env::var_os("MSG_SHOT").map(|p| (p.into(), Instant::now(), false)),
             script: std::env::var("MSG_SCRIPT").ok().map(|text| {
                 let steps = text.split(',').filter_map(|s| s.split_once(':')).filter_map(|(t, a)| Some((t.trim().parse().ok()?, a.trim().to_string()))).collect();
@@ -683,6 +691,9 @@ impl App {
         let len = self.list().len() as i64;
         if len == 0 {
             return;
+        }
+        if delta != 0 {
+            self.step = delta.signum();
         }
         let i = self.idx() as i64 + delta;
         // Past the end: on to the start (favorites), or stay while more is loading.
@@ -1308,6 +1319,26 @@ impl App {
         if settled && self.shown_at.is_none() {
             self.shown_at = Some(Instant::now());
         }
+        // A picture that can't be loaded is passed over after a moment, playing or not, the way the last move went,
+        // and the reason is told. A run of them (offline, a site down) stops after SKIP_RUN.
+        let broken = match self.media.get(&url) {
+            Some(State::Failed(e)) if !is_video => Some(e.trim().to_string()),
+            _ => None,
+        };
+        match (broken, self.shown_at) {
+            (Some(e), Some(at)) if self.skipped < SKIP_RUN => {
+                if at.elapsed() >= Duration::from_secs(1) {
+                    self.skipped += 1;
+                    self.notice(format!("Skipped a picture that couldn't be loaded ({e})."));
+                    self.move_by(if self.idx() == 0 { 1 } else { self.step });
+                } else {
+                    ctx.request_repaint_after(Duration::from_secs(1) - at.elapsed());
+                }
+                return;
+            }
+            (None, Some(_)) => self.skipped = 0,
+            _ => {}
+        }
         if !self.playing {
             return;
         }
@@ -1326,8 +1357,7 @@ impl App {
                 return;
             }
         }
-        let failed = matches!(self.media.get(&url), Some(State::Failed(_)));
-        let wait = if failed { Duration::from_secs(1) } else { Duration::from_secs_f64(self.number("secondsPerSlide").max(1.0)) };
+        let wait = Duration::from_secs_f64(self.number("secondsPerSlide").max(1.0));
         if at.elapsed() >= wait {
             self.move_by(1);
         } else {
@@ -2140,7 +2170,7 @@ impl App {
                 place = self.zoom_place(ui, &response, rect, size * scale, scale);
             }
             Some(State::Failed(e)) => {
-                let text = format!("Couldn't load the picture ({e})");
+                let text = format!("Couldn't load the picture ({})", e.trim());
                 ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(16.0), t.text2);
             }
             _ => {
