@@ -32,14 +32,6 @@ For video, put `mpv-2.dll` next to it (64-bit, for example `mpv-dev-lgpl-x86_64`
 
 Settings and favorites are kept in `%APPDATA%\MSG\settings.json`.
 
-## Terminal version
-
-`msg-cli.exe` brings e621 to the terminal, drawn in Sixel in Windows Terminal and in half blocks elsewhere. It shares the hotkeys and favorites with MSG. Press `?` for the keys.
-
-```
-msg-cli [--sixel | --blocks] [tags…]
-```
-
 ## Building
 
 Needs [Rust](https://rustup.rs/) and the Visual Studio C++ Build Tools. Close MSG first.

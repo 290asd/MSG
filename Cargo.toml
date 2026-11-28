@@ -9,11 +9,6 @@ default-run = "MSG"
 name = "MSG"
 path = "src/main.rs"
 
-# The terminal version: e621 pictures as Sixel or half blocks (src/cli.rs, src/term.rs).
-[[bin]]
-name = "msg-cli"
-path = "src/cli.rs"
-
 # Records touchpad gestures for tuning the slide strip (src/gestures.rs, src/roll.rs).
 [[bin]]
 name = "gestures"
@@ -27,16 +22,13 @@ rand = "0.8"
 tokio = { version = "1", features = ["time", "rt-multi-thread", "sync", "fs"] }
 urlencoding = "2"
 eframe = { version = "0.36.2", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
-# color_quant: dithering with NeuQuant (msg-cli's Sixel); the library is in the build anyway, for GIFs.
-image = { version = "0.25.10", features = ["color_quant"] }
+image = "0.25.10"
 regex = "1.13.1"
 chrono = "0.4.45"
 rfd = "0.17.2"
 open = "5.4.4"
 roxmltree = "0.21.1"
 libloading = "0.9.0"
-crossterm = { version = "0.29", default-features = false, features = ["events", "windows"] }
-color_quant = "1.1"
 # The window's handle, for the colour of Windows' title bar. Comes with eframe anyway.
 raw-window-handle = "0.6"
 

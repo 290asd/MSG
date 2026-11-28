@@ -28,13 +28,13 @@ pub struct Store {
 impl Store {
     /// `dir` is the user data folder (<config>/MSG).
     /// `legacy_dir` is the folder used before the rename to MSG; its settings.json is copied over on the first start.
-    /// Fails when another MSG or msg-cli already uses the folder (each writes its whole copy, so the
+    /// Fails when another MSG already uses the folder (each writes its whole copy, so the
     /// other's changes would be lost), or when settings.json can't be read and can't be put aside.
     pub fn load(dir: PathBuf, legacy_dir: PathBuf) -> Result<Arc<Store>, String> {
         let _ = std::fs::create_dir_all(&dir);
         let lock = std::fs::File::create(dir.join("settings.lock")).map_err(|e| format!("{} can't be opened ({e}).", dir.display()))?;
         if lock.try_lock().is_err() {
-            return Err("MSG or msg-cli is already running. Only one can use the settings at a time.".into());
+            return Err("MSG is already running. Only one can use the settings at a time.".into());
         }
         let file = dir.join("settings.json");
         let mut broken = None;
