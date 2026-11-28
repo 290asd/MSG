@@ -55,26 +55,18 @@ struct Api {
 unsafe impl Send for Api {}
 unsafe impl Sync for Api {}
 
-fn library_names() -> &'static [&'static str] {
-    if cfg!(windows) {
-        &["mpv-2.dll", "libmpv-2.dll", "mpv-1.dll"]
-    } else if cfg!(target_os = "macos") {
-        &["libmpv.2.dylib", "libmpv.dylib", "/opt/homebrew/lib/libmpv.dylib", "/usr/local/lib/libmpv.dylib"]
-    } else {
-        &["libmpv.so.2", "libmpv.so.1", "libmpv.so"]
-    }
-}
+const LIBRARY_NAMES: &[&str] = &["mpv-2.dll", "libmpv-2.dll", "mpv-1.dll"];
 
 impl Api {
     fn load() -> Result<Api, String> {
         // Next to the program first (that is where a packaged mpv-2.dll is).
         let mut candidates: Vec<String> = vec![];
         if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())) {
-            candidates.extend(library_names().iter().map(|n| dir.join(n).to_string_lossy().into_owned()));
+            candidates.extend(LIBRARY_NAMES.iter().map(|n| dir.join(n).to_string_lossy().into_owned()));
         }
-        candidates.extend(library_names().iter().map(|n| n.to_string()));
+        candidates.extend(LIBRARY_NAMES.iter().map(|n| n.to_string()));
         let lib = candidates.iter().find_map(|name| unsafe { Library::new(name).ok() }).ok_or_else(|| {
-            format!("libmpv was not found (looked for {}). Videos need it; put it next to the program or install mpv.", library_names().join(", "))
+            format!("libmpv was not found (looked for {}). Videos need it; put it next to the program or install mpv.", LIBRARY_NAMES.join(", "))
         })?;
         unsafe {
             macro_rules! sym {
@@ -152,14 +144,6 @@ impl Player {
     pub fn new(get_proc_address: &dyn Fn(&CStr) -> *const c_void, ctx: egui::Context) -> Result<Player, String> {
         let api = Arc::new(Api::load()?);
         unsafe {
-            #[cfg(unix)]
-            {
-                // mpv refuses to start unless numbers are read the C way.
-                extern "C" {
-                    fn setlocale(category: c_int, locale: *const c_char) -> *mut c_char;
-                }
-                setlocale(if cfg!(target_os = "macos") { 4 } else { 1 }, c"C".as_ptr());
-            }
             let handle = (api.create)();
             if handle.is_null() {
                 return Err("mpv could not be created".into());

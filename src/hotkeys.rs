@@ -15,7 +15,7 @@ pub struct Action {
     pub defaults: &'static [u32],
 }
 
-pub const ACTIONS: [Action; 17] = [
+pub const ACTIONS: [Action; 16] = [
     Action { id: "previous", label: "Previous", defaults: &[37, 65] },
     Action { id: "next", label: "Next", defaults: &[39, 68] },
     Action { id: "back10", label: "Back 10", defaults: &[87] },
@@ -32,7 +32,6 @@ pub const ACTIONS: [Action; 17] = [
     Action { id: "home", label: "Front page", defaults: &[36] },
     Action { id: "openPools", label: "Saved pools", defaults: &[80] },
     Action { id: "openReadingList", label: "Reading list", defaults: &[78] },
-    Action { id: "addToAnalysis", label: "Add to the tag analysis", defaults: &[67] },
 ];
 
 const KEYS: [(Key, u32); 62] = [

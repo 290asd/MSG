@@ -26,7 +26,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 rand = "0.8"
 tokio = { version = "1", features = ["time", "rt-multi-thread", "sync", "fs"] }
 urlencoding = "2"
-eframe = { version = "0.36.2", default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "accesskit"] }
+eframe = { version = "0.36.2", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
 # color_quant: dithering with NeuQuant (msg-cli's Sixel); the library is in the build anyway, for GIFs.
 image = { version = "0.25.10", features = ["color_quant"] }
 regex = "1.13.1"

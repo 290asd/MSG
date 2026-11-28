@@ -1004,7 +1004,7 @@ impl App {
 
     fn open_source(&self) {
         if let Some(slide) = self.current() {
-            if net_ok(&slide.viewable_website_post_url) {
+            if super::net::web_url(&slide.viewable_website_post_url).is_some() {
                 let _ = open::that(&slide.viewable_website_post_url);
             }
         }
@@ -1303,7 +1303,7 @@ impl App {
         for (full, preview) in wanted {
             let (full, preview) = (self.copies_or(&full), self.copies_or(&preview));
             self.media.request(&self.engine, &full);
-            self.media.request(&self.engine, &thumb_source(&preview));
+            self.media.request(&self.engine, &media::thumb(&preview));
         }
         // The next videos come ahead of their turn; the one on the screen is mpv's.
         let videos: Vec<String> = self.list().iter().skip(i + 1).take(3).filter(|s| s.media_type == MediaType::Video).map(|s| self.copies_or(&s.file_url)).collect();
@@ -1578,7 +1578,7 @@ impl App {
         if !self.show_settings && !self.show_pools {
             // On the mosaic its first picture (on the saved searches the first cover), in the slideshow the one showing.
             let shown = if self.show_mosaic { self.list().first() } else { self.current_ref().or(self.covers.get(&self.first_cover)) };
-            if let Some(url) = shown.map(|s| thumb_source(&self.copies_or(&s.preview_file_url))) {
+            if let Some(url) = shown.map(|s| media::thumb(&self.copies_or(&s.preview_file_url))) {
                 self.media.request(&self.engine, &url);
                 if url != self.ambient.0 && matches!(self.media.get(&url), Some(State::Ready(_))) {
                     self.ambient = (url, std::mem::take(&mut self.ambient.0), Instant::now());
@@ -1721,7 +1721,7 @@ impl App {
         egui::ScrollArea::horizontal().id_salt("thumbs").show(ui, |ui| {
             ui.horizontal(|ui| {
                 for (n, url) in &thumbs {
-                    let url = thumb_source(&self.copies_or(url));
+                    let url = media::thumb(&self.copies_or(url));
                     // Also asks for what is missing (the list may have grown); a thumbnail in use is not let go.
                     self.media.request(&self.engine, &url);
                     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
@@ -2030,7 +2030,7 @@ impl App {
         }
         match link {
             Some((search, true)) => self.start_search_on(&search, Site::from_id(&slide.site_id)),
-            Some((url, false)) if net_ok(&url) => {
+            Some((url, false)) if super::net::web_url(&url).is_some() => {
                 let _ = open::that(&url);
             }
             _ => {}
@@ -2079,7 +2079,7 @@ impl App {
             return;
         }
         let elapsed = self.shown_at.map(|t| t.elapsed()).unwrap_or_default();
-        let thumb = thumb_source(&self.copies_or(&slide.preview_file_url));
+        let thumb = media::thumb(&self.copies_or(&slide.preview_file_url));
         // The picture, or until it has come the thumbnail, which is usually here already.
         let (mut showing, mut place) = (String::new(), egui::Rect::NOTHING);
         match self.media.get(&url) {
@@ -2243,7 +2243,7 @@ impl App {
             }
             // The whole picture if it is here, otherwise the thumbnail (always for a video).
             let full = self.copies_or(&slide.file_url);
-            let thumb = thumb_source(&self.copies_or(&slide.preview_file_url));
+            let thumb = media::thumb(&self.copies_or(&slide.preview_file_url));
             let is_full = slide.media_type != MediaType::Video && matches!(self.media.get(&full), Some(State::Ready(_)));
             let url = if is_full { full } else { thumb };
             let Some(State::Ready(p)) = self.media.get(&url) else { continue };
@@ -2651,14 +2651,6 @@ impl App {
 fn clock(seconds: f64) -> String {
     let s = seconds.max(0.0) as u64;
     format!("{}:{:02}", s / 60, s % 60)
-}
-
-fn net_ok(url: &str) -> bool {
-    super::net::web_url(url).is_some()
-}
-
-fn thumb_source(url: &str) -> String {
-    media::thumb(url)
 }
 
 pub fn paint_fit(ui: &egui::Ui, rect: egui::Rect, texture: &egui::TextureHandle, size: [usize; 2], alpha: f32, radius: f32) {

@@ -28,21 +28,11 @@ pub fn legacy_dir() -> PathBuf {
 }
 
 fn dirs_config() -> PathBuf {
-    #[cfg(windows)]
-    let base = std::env::var_os("APPDATA").map(PathBuf::from);
-    #[cfg(target_os = "macos")]
-    let base = std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"));
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
-    base.unwrap_or_default()
+    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default()
 }
 
 fn default_download_dir() -> PathBuf {
-    #[cfg(windows)]
-    let home = std::env::var_os("USERPROFILE");
-    #[cfg(not(windows))]
-    let home = std::env::var_os("HOME");
-    home.map(|h| PathBuf::from(h).join("Downloads")).unwrap_or_default().join("MSG")
+    std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Downloads")).unwrap_or_default().join("MSG")
 }
 
 /// Where downloads go: the folder chosen in Settings → Folders, or <Downloads>/MSG.
