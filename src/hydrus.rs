@@ -435,6 +435,35 @@ fn expired(m: &Value, now: i64, days: u64) -> bool {
     now - imported > days as i64 * 86400 && !liked && !tagged
 }
 
+/// The window's Hydrus requests under way, and when the last one ended. Hydrus does its database work one job at a
+/// time, so while it imports favorites one after another, the front page's search and thumbnails waited behind
+/// them and nothing came to the mosaic: `send_all` waits until the window has left Hydrus alone for `QUIET`.
+static IN_USE: AtomicUsize = AtomicUsize::new(0);
+static LAST_USE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+const QUIET: Duration = Duration::from_secs(2);
+
+pub struct InUse;
+
+impl InUse {
+    pub fn new() -> InUse {
+        IN_USE.fetch_add(1, Ordering::SeqCst);
+        InUse
+    }
+}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        *LAST_USE.lock().unwrap() = Some(std::time::Instant::now());
+        IN_USE.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+async fn wait_for_quiet() {
+    while IN_USE.load(Ordering::SeqCst) > 0 || LAST_USE.lock().unwrap().is_some_and(|t| t.elapsed() < QUIET) {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
 /// Set to end `send_all` early.
 pub static STOP: AtomicBool = AtomicBool::new(false);
 /// `send_all` is going.
@@ -453,8 +482,9 @@ pub fn send_all(engine: &Engine, tx: &Sender<Msg>, slides: Vec<Slide>) {
     SENT[1].store(0, Ordering::SeqCst);
     SENT[2].store(slides.len(), Ordering::SeqCst);
     engine.wake();
-    engine.rt.clone().spawn(async move {
+    engine.rt.clone().spawn(net::BACKGROUND.scope((), async move {
         for slide in &slides {
+            wait_for_quiet().await;
             if STOP.load(Ordering::SeqCst) {
                 break;
             }
@@ -467,12 +497,24 @@ pub fn send_all(engine: &Engine, tx: &Sender<Msg>, slides: Vec<Slide>) {
         let stopped = if STOP.load(Ordering::SeqCst) { " (stopped)" } else { "" };
         let _ = tx.send(Msg::Notice(format!("Hydrus has {done} of {all} favorites, {failed} failed{stopped}.")));
         engine.wake();
-    });
+    }));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sending_waits_while_the_window_uses_hydrus() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        rt.block_on(async {
+            let in_use = InUse::new();
+            assert!(tokio::time::timeout(Duration::from_millis(500), wait_for_quiet()).await.is_err());
+            drop(in_use);
+            assert!(tokio::time::timeout(Duration::from_millis(1500), wait_for_quiet()).await.is_err());
+            assert!(tokio::time::timeout(Duration::from_secs(2), wait_for_quiet()).await.is_ok());
+        });
+    }
 
     #[test]
     fn hydrus_tags_and_back() {

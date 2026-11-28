@@ -134,8 +134,13 @@ pub async fn get(client: &Client, store: &Store, url: &str, timeout: Duration) -
             request = request.basic_auth(login, Some(key));
         }
     }
+    let mut _in_use = None;
     if let Some(key) = super::hydrus::key_for(store, url.as_str()) {
         request = request.header(super::hydrus::KEY_HEADER, key);
+        // What the window asks of Hydrus goes before sending the favorites (hydrus::send_all, in the background).
+        if BACKGROUND.try_with(|_| ()).is_err() {
+            _in_use = Some(super::hydrus::InUse::new());
+        }
     }
     let response = request.send().await.map_err(describe)?;
     let status = response.status();
