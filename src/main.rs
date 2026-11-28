@@ -14,6 +14,7 @@ mod media;
 mod net;
 mod session;
 mod roll;
+mod secret;
 mod settings_ui;
 mod sites;
 mod slide;

@@ -569,7 +569,12 @@ impl App {
         self.flag("mosaicFirst")
     }
 
+    /// A key (store::SECRETS) is sealed when `encryptKeys` is on.
     pub fn set(&self, key: &str, value: Value) {
+        let value = match value {
+            Value::String(s) if !s.is_empty() && super::store::SECRETS.contains(&key) && self.flag("encryptKeys") => Value::String(super::secret::seal(&s)),
+            other => other,
+        };
         self.store.data.lock().unwrap().insert(key.to_string(), value);
         self.store.save();
     }

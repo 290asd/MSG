@@ -305,8 +305,18 @@ impl App {
             self.line(ui, "gelbApiKey", "Gelbooru API key", true);
             self.line(ui, "rule34UserId", "Rule34 user ID", false);
             self.line(ui, "rule34ApiKey", "Rule34 API key", true);
+            // Turning it on or off writes each key again, sealed or open (App::set).
+            if self.check(ui, "encryptKeys", "Encrypt the keys in settings.json (Windows: for this user on this computer)") {
+                for key in super::store::SECRETS {
+                    let text = self.text(key);
+                    if !text.is_empty() {
+                        self.set(key, json!(text));
+                    }
+                }
+            }
         });
-        theme::note(ui, "Optional, except Rule34 (rule34.xxx → My Account → Options). Kept in settings.json on this computer.");
+        theme::note(ui, "Optional, except Rule34 (rule34.xxx → My Account → Options). Kept in settings.json on this computer; \
+            encrypted, they open only for this Windows user here, so on another computer they have to be typed again. Backups leave them out.");
         theme::group(ui, "Hydrus", |ui| {
             self.line(ui, "hydrusUrl", "Client API address", false);
             self.line(ui, "hydrusKey", "Access key", true);

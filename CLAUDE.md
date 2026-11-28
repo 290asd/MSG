@@ -54,6 +54,7 @@ Vanhat versiot ovat vain git-historiassa, eikä niitä kehitetä: Electron (tagi
 ## Turvallisuus
 - Virheilmoituksiin ei koskaan pyyntö-URL:ia. Rule34-URL sisältää API-avaimen. Näytä vain sivuston nimi.
 - Latauspolut tarkistetaan (ei polkujen ohitusta, `files::download_path`), ja vain http(s)-osoitteet hyväksytään.
+- **Avainten salaus** (päätös 29.11.2026, käyttäjän toive): `encryptKeys` (oletus pois, Settings › Sites & accounts) sinetöi `store::SECRETS`-avaimet Windowsin DPAPI:lla (`secret.rs`, muoto `dpapi:<hex>`). `Store::get` avaa ne ja `App::set` sinetöi, joten muu koodi ei tiedä salauksesta. Toisella koneella tai käyttäjällä avain näkyy tyhjänä ja kirjoitetaan uudelleen. Vain Windows: muille alustoille tarvitaan oma ratkaisu.
 
 ## Julkaisu
 - Versio on `Cargo.toml`:ssa. `changelog.txt` on alkuperäisen laajennuksen historia (versioon 10.6 asti). Älä kirjaa sinne omia muutoksia.

@@ -120,8 +120,12 @@ impl Store {
         }
     }
 
+    /// A sealed key (`encryptKeys`) comes out open.
     pub fn get(&self, key: &str) -> Option<Value> {
-        self.data.lock().unwrap().get(key).cloned()
+        match self.data.lock().unwrap().get(key) {
+            Some(Value::String(s)) if s.starts_with(crate::secret::PREFIX) => Some(Value::String(crate::secret::open(s))),
+            other => other.cloned(),
+        }
     }
 
     /// Reads a value without copying it (for big ones read often).
