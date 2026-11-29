@@ -3,14 +3,36 @@
 use crate::store::Store;
 use reqwest::{header, Client, Url};
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 // e621 asks for one, and Cloudflare (Danbooru) turns away a browser's User-Agent that doesn't come with a browser's TLS handshake.
 pub const USER_AGENT: &str = concat!("MSG/", env!("CARGO_PKG_VERSION"), " (booru slideshow)");
 
+/// Beta (103): the HTTP proxy everything goes through, mpv's videos too; read once, when MSG starts.
+pub static PROXY: OnceLock<String> = OnceLock::new();
+
 pub fn client() -> Client {
-    Client::builder().user_agent(USER_AGENT).connect_timeout(Duration::from_secs(15)).build().expect("http client")
+    let mut builder = Client::builder().user_agent(USER_AGENT).connect_timeout(Duration::from_secs(15));
+    if let Some(proxy) = PROXY.get().cloned() {
+        builder = builder.proxy(reqwest::Proxy::custom(move |url| (!local(url)).then(|| proxy.clone())));
+    }
+    builder.build().expect("http client")
+}
+
+/// This computer or the home network (Hydrus, say), which a proxy outside couldn't reach: always straight there.
+fn local(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or("").trim_matches(['[', ']']);
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
+        Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback(),
+        Err(_) => host == "localhost" || !host.contains('.'),
+    }
+}
+
+/// Beta (103): the proxy for mpv when it plays `url` ("" for none).
+pub fn proxy_for(url: &str) -> &'static str {
+    PROXY.get().filter(|_| web_url(url).is_some_and(|u| !local(&u))).map_or("", String::as_str)
 }
 
 pub fn web_url(url: &str) -> Option<Url> {
@@ -250,6 +272,13 @@ mod tests {
         assert_eq!(take(&mut next, "yande.re", now + HOLD_BACK), None);
         hold_back(&mut next, "yande.re", now);
         assert_eq!(take(&mut next, "yande.re", now), Some(HOLD_BACK + half));
+    }
+
+    #[test]
+    fn the_home_network_goes_past_the_proxy() {
+        let local = |u: &str| local(&Url::parse(u).unwrap());
+        assert!(local("http://192.168.1.10:45869/get_files") && local("http://localhost:45869/") && local("http://[::1]/") && local("http://homeserver:45869/"));
+        assert!(!local("https://e621.net/posts.json") && !local("https://8.8.8.8/"));
     }
 
     #[test]

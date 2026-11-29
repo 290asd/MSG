@@ -497,6 +497,10 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, rt: tokio::runtime::Runtime, store: Arc<Store>, saver: bool) -> App {
         let (tx, rx) = channel();
         let ctx = cc.egui_ctx.clone();
+        // Beta (103): the proxy is read once, so a change takes effect at the next start.
+        if let Some(proxy) = store.string("proxyUrl").map(|p| p.trim().to_string()).filter(|p| store.flag("betaProxy") && super::net::web_url(p).is_some()) {
+            let _ = super::net::PROXY.set(proxy);
+        }
         let engine = Engine { rt: rt.handle().clone(), client: super::net::client(), store: store.clone(), wake: Arc::new(move || ctx.request_repaint()) };
         let downloader = Downloader::new(engine.clone(), tx.clone());
         // A test run with a search goes straight to it.
@@ -1877,6 +1881,7 @@ impl App {
                 let referer = super::net::web_url(&url).and_then(|u| super::net::referer_for(&u));
                 player.set_volume(volume, muted);
                 player.set_hwdec(hardware);
+                player.set_proxy(super::net::proxy_for(&url));
                 // A video fetched ahead starts at once; any other is read from the site as it plays.
                 let file = match self.media.get(&url) {
                     Some(State::File(file)) => file.path(),

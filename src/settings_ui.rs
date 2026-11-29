@@ -45,7 +45,8 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Slideshow", "betaFileActions", "Copy the post's link and show the file in its folder, from hotkeys or the side panel"),
     ("Sites & accounts", "betaPhilomena", "Furbooru, Manebooru and Ponybooru among the sites (Philomena sites like Derpibooru)"),
     ("Sites & accounts", "betaWallhaven", "Wallhaven among the sites: wallpapers, safe and sketchy ones (its search gives no tags, so the blacklist sees only the category)"),
-    ("Sites & accounts", "betaMirrors", "Other addresses for sites (mirrors), for a site that can't be reached at its own"),
+    ("Sites & accounts", "betaProxy", "A proxy (HTTP) for everything MSG fetches, videos too, but not for this computer or your home network"),
+    ("Sites & accounts", "betaMirrors","Other addresses for sites (mirrors), for a site that can't be reached at its own"),
     ("Sites & accounts", "betaE926", "e621 as e926: its safe-only twin, with the same accounts and favorites"),
     ("Favorites", "betaDeleted", "Favorites deleted on e621: checked from Settings › Favorites, marked, and shown alone from the site menu"),
     ("Favorites", "betaCollections", "Collections: named lists of your favorites, from the side panel and the favorites' menu"),
@@ -987,6 +988,15 @@ impl App {
                     self.set("downloadTemplate", json!(text));
                 }
                 theme::note(ui, "Words: {artist} {site} {id} {md5} {name} (the file's own) {ext} {date} {pool}. A / makes a folder.");
+            }
+            // Beta (103).
+            "betaProxy" if on => {
+                let mut text = self.text("proxyUrl");
+                let edit = egui::TextEdit::singleline(&mut text).hint_text("http://127.0.0.1:8118").desired_width(280.0);
+                if theme::row(ui, "Proxy", |ui| ui.add(edit).changed()) {
+                    self.set("proxyUrl", json!(text));
+                }
+                theme::note(ui, "An address like http://host:port (SOCKS isn't supported). It takes effect when MSG is started again.");
             }
             // Beta (104).
             "betaMirrors" if on => {

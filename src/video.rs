@@ -220,6 +220,11 @@ impl Player {
         self.set("hwdec", if hardware { "auto-copy-safe" } else { "no" });
     }
 
+    /// Beta (103): the HTTP proxy for the next file ("" for none).
+    pub fn set_proxy(&self, proxy: &str) {
+        self.set("http-proxy", proxy);
+    }
+
     /// Starts `url` (an address or a file). `header`: one more HTTP header, "Name: value" (Hydrus's access key).
     /// `looped`: play again at the end; `play`: start at once.
     pub fn load(&mut self, url: &str, referer: Option<&str>, header: Option<&str>, looped: bool, play: bool) {
