@@ -249,12 +249,37 @@ pub fn hot_supported(site: Site) -> bool {
     matches!(site, Site::E621 | Site::Danbooru | Site::Konachan | Site::Yandere | Site::Derpibooru | Site::Tantabus)
 }
 
-/// `hot:day|week|month|year` (the Hottest front page) as the site's own age filter.
+fn hot_days(period: &str) -> i64 {
+    match period {
+        "day" => 1,
+        "week" => 7,
+        "month" => 30,
+        _ => 365,
+    }
+}
+
+/// Beta (26): the whole days of the period `back` periods before the last one, first and last (a day back is
+/// yesterday).
+pub fn hot_span(today: chrono::NaiveDate, period: &str, back: i64) -> (chrono::NaiveDate, chrono::NaiveDate) {
+    let days = hot_days(period);
+    let last = today - chrono::Duration::days(back * days);
+    (last - chrono::Duration::days(days - 1), last)
+}
+
+/// `hot:day|week|month|year` (the Hottest front page) as the site's own age filter; `hot:week-2` is two weeks
+/// before the last one (beta), as dates.
 fn hot_query(site: Site, text: &str) -> String {
-    let re = Regex::new(r"(?i)\bhot:(day|week|month|year)\b").expect("hot pattern");
+    let re = Regex::new(r"(?i)\bhot:(day|week|month|year)(?:-(\d+))?\b").expect("hot pattern");
     re.replace(text, |c: &regex::Captures| {
         let period = c[1].to_lowercase();
-        let days = match period.as_str() { "day" => 1, "week" => 7, "month" => 30, _ => 365 };
+        let days = hot_days(&period);
+        let back = c.get(2).and_then(|b| b.as_str().parse::<i64>().ok()).filter(|b| *b > 0);
+        if let Some((first, last)) = back.filter(|_| hot_supported(site)).map(|b| hot_span(chrono::Local::now().date_naive(), &period, b)) {
+            return match site {
+                Site::Derpibooru | Site::Tantabus => format!("created_at.gte:{first} created_at.lt:{}", last + chrono::Duration::days(1)),
+                _ => format!("date:{first}..{last}"),
+            };
+        }
         match site {
             Site::E621 => format!("date:{period}"),
             Site::Danbooru => format!("age:<{}", match period.as_str() { "day" => "1d", "week" => "1w", "month" => "1mo", _ => "1y" }),
@@ -676,6 +701,12 @@ mod tests {
 
     #[test]
     fn hot_terms_become_age_filters() {
+        let day = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        assert_eq!(hot_span(day("2026-11-29"), "day", 1), (day("2026-11-28"), day("2026-11-28")));
+        assert_eq!(hot_span(day("2026-11-29"), "week", 2), (day("2026-11-09"), day("2026-11-15")));
+        let (first, last) = hot_span(chrono::Local::now().date_naive(), "week", 1);
+        assert_eq!(site_query(Site::E621, "order:score hot:week-1"), format!("order:score date:{first}..{last}"));
+        assert_eq!(site_query(Site::Rule34, "order:score hot:week-1"), "sort:score");
         assert_eq!(site_query(Site::E621, "order:score hot:week"), "order:score date:week");
         assert_eq!(site_query(Site::Danbooru, "order:score hot:month"), "order:score age:<1mo");
         assert_eq!(site_query(Site::Rule34, "order:score hot:day"), "sort:score");

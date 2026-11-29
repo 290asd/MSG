@@ -325,6 +325,8 @@ pub struct App {
     pub fav_filter_box: String,
     /// Counts the times the favorites list was made anew: its mosaic then starts from the top.
     pub fav_view: u64,
+    /// Beta (26): how many periods before the last one Hottest shows (0 = the last day, week …).
+    hot_back: i64,
     cur: [usize; 2],
     pub media: MediaCache,
     pub copies: HashMap<String, String>,
@@ -444,6 +446,7 @@ impl App {
             mode: Mode::Slideshow,
             fav_filter_box: String::new(),
             fav_view: 0,
+            hot_back: 0,
             cur: [0, 0],
             media: MediaCache::new(),
             playing: false,
@@ -873,18 +876,56 @@ impl App {
         self.close_search_list();
         self.query.clear();
         self.set_aside_search();
-        self.search = Some(hydrus::front_page(&self.store, Search::new(self.generation, &text, sites, &self.store), &text.replace(HOT_QUERY, "msg:hot:")));
+        self.search = Some(self.hot_now());
         self.reading_list = false;
         self.cur[Mode::Slideshow as usize] = 0;
         self.shown_at = None;
         self.load_more();
     }
 
+    fn hot_period(&self) -> &'static str {
+        ["day", "month", "year"].into_iter().find(|p| *p == self.text("hotPeriod")).unwrap_or("week")
+    }
+
+    /// Beta (26): how many periods back Hottest is.
+    fn hot_back(&self) -> i64 {
+        if self.flag("betaHotDays") { self.hot_back } else { 0 }
+    }
+
     /// Hottest's search words (with the chosen period) and the ticked sites that can search by age.
     fn hot_search(&self) -> (String, Vec<Site>) {
-        let period = self.text("hotPeriod");
-        let period = if matches!(period.as_str(), "day" | "month" | "year") { period.as_str() } else { "week" };
-        (format!("{HOT_QUERY}{period}"), session::ticked_sites(&self.store).into_iter().filter(|s| sites::hot_supported(*s)).collect())
+        let back = match self.hot_back() {
+            0 => String::new(),
+            n => format!("-{n}"),
+        };
+        (format!("{HOT_QUERY}{}{back}", self.hot_period()), session::ticked_sites(&self.store).into_iter().filter(|s| sites::hot_supported(*s)).collect())
+    }
+
+    /// Hottest as it starts now: from Hydrus first, except an earlier period (beta), which isn't kept there.
+    fn hot_now(&self) -> Search {
+        let (text, sites) = self.hot_search();
+        let search = Search::new(self.generation, &text, sites, &self.store);
+        if self.hot_back() > 0 { search } else { hydrus::front_page(&self.store, search, &text.replace(HOT_QUERY, "msg:hot:")) }
+    }
+
+    /// Beta (26): ◀ and ▶ by the Hottest switch, a period at a time, and which one it is. Right to left.
+    fn hot_steps(&mut self, ui: &mut egui::Ui) {
+        let later = ui.add_enabled_ui(self.hot_back > 0, |ui| theme::icon_button(ui, icon::FORWARD, "Later", false)).inner.clicked();
+        let period = self.hot_period();
+        let label = if self.hot_back == 0 {
+            format!("Last {period}")
+        } else {
+            let today = chrono::Local::now().date_naive();
+            let (first, last) = sites::hot_span(today, period, self.hot_back);
+            let short = |d: chrono::NaiveDate| d.format(if chrono::Datelike::year(&d) == chrono::Datelike::year(&today) { "%-d %b" } else { "%-d %b %Y" }).to_string();
+            if first == last { last.format("%a %-d %b").to_string() } else { format!("{} – {}", short(first), short(last)) }
+        };
+        ui.label(RichText::new(label).font(theme::medium(12.5)));
+        let earlier = theme::icon_button(ui, icon::BACK, "Earlier", false).clicked();
+        if later || earlier {
+            self.hot_back += if earlier { 1 } else { -1 };
+            self.open_hot();
+        }
     }
 
     /// The search as it would start now, with the settings as they are now (nothing is read yet).
@@ -892,8 +933,7 @@ impl App {
         if self.reading_list {
             hydrus::front_page(&self.store, Search::many(self.generation, &session::reading_list(&self.store), &self.store), "msg:home")
         } else if search.text.starts_with(HOT_QUERY) {
-            let (text, sites) = self.hot_search();
-            hydrus::front_page(&self.store, Search::new(self.generation, &text, sites, &self.store), &text.replace(HOT_QUERY, "msg:hot:"))
+            self.hot_now()
         } else if let Some(site) = search.only {
             let mut new = Search::new(self.generation, &search.text, vec![site], &self.store);
             new.only = Some(site);
@@ -1352,7 +1392,10 @@ impl App {
                 }
                 self.open_reading();
             }
-            "home" if self.hot_home() => self.open_hot(),
+            "home" if self.hot_home() => {
+                self.hot_back = 0;
+                self.open_hot();
+            }
             "home" => {
                 self.mode = Mode::Slideshow;
                 self.set_aside_search();
@@ -1610,6 +1653,9 @@ impl App {
                 }
                 if self.on_home() {
                     self.home_switch(ui);
+                }
+                if self.on_hot() && self.flag("betaHotDays") {
+                    self.hot_steps(ui);
                 }
                 if self.mode == Mode::Slideshow {
                     self.search_extras(ui);
@@ -2885,6 +2931,11 @@ impl App {
             match action.split_once('=') {
                 Some(("shot", name)) => ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(name.to_string()))),
                 Some(("tab", name)) => self.open_tab(name),
+                // Hottest that many periods back (beta).
+                Some(("hot", back)) => {
+                    self.hot_back = back.parse().unwrap_or(0);
+                    self.open_hot();
+                }
                 // Home › Follow many at once (beta), with spaces between the names.
                 Some(("follow", names)) => {
                     self.follow_box = names.to_string();
