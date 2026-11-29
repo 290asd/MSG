@@ -67,6 +67,13 @@ Vanhat versiot ovat vain git-historiassa, eikä niitä kehitetä: Electron (tagi
 - **Kuvakaappaukset** (`img/screenshots`, README; päätös 29.11.2026): uusimpaan julkaisuun. Niissä on vain generoituja testikuvia (Pillow) ja käyttäjän omia valokuvia kansiosta `Pictures\uudet taustakuvat`. Käyttäjä antoi luvan julkaista valokuvat vain tämän projektin GitHubissa, joten README kertoo, ettei niitä saa käyttää muualla. Ei koskaan booru-sivustojen kuvia, ihmisiä tai rekisterikilpiä. Valokuvat tallennetaan uudelleen ilman EXIF-tietoja. Kuvat otetaan testiasetuksilla (`APPDATA` testikansioon, `sitesToSearch = {"LOCL": true}`, `localFolders` = esittelykansio, `MSG_SEARCH=*`, `MSG_SCRIPT` ja `size=1600x1000`), jotta käyttäjänimeä sisältäviä polkuja ei näy. Ne pienennetään 1600 px:n JPG:iksi.
 - Paikalliset buildit (`target/`) ovat `.gitignore`ssa.
 
+## Tiekartta ja beta (päätös 29.11.2026)
+- **2.7.0** julkaistaan seuraavaksi, mutta vasta kun jokainen keskustelussa pyydetty ominaisuus on tarkistettu toimivaksi.
+- **Beta**: sen jälkeen työstetään Beta-osiota (IDEAS.md:n Beta-kohdat, jokaisella oma kytkin Settings › Beta -osiossa, ryhmitelty kuten asetukset). Kun muutama osio on valmis, `beta`-haarasta julkaistaan pre-release (tagi esim. `v2.8.0-beta.1`). CI merkitsee väliviivalliset tagit pre-releaseiksi, eikä automaattinen päivitys asenna niitä, koska `update::newer` hylkää ne ja GitHubin `releases/latest` ohittaa pre-releaset. Käyttäjä kertoo mielipiteensä suoraan, ja hän päättää: idea, josta hän pitää, pysyy betassa, kunnes se pääsee julkaisuun tai putoaa pois.
+- **Algoritmit** (IDEAS.md 24 "Sinulle"-syöte, 25 Hottest seuratuilta, 27 Hottest kuten e621:n hot) omassa `algo`-betahaarassa, jossa niitä voi testata kunnolla.
+- **3.0.0**: välilehdet (IDEAS.md 62), kun ne toimivat niin hyvin kuin mahdollista. **4.0.0**: Hydrus-osio (IDEAS.md 105–110), muistuta niistä. **5.0.0**: kaikki alustat, eli Linux, macOS (Intel ja M) ja Android (kokeellinen). Tämä kumoaa päätöksen 1.10.2026 "vain Windows", kun sen aika tulee.
+
 ## Työtapa
 - Kerro aina, mitä ei ole testattu.
 - Yksi ominaisuus kerrallaan, ja committaa jokainen erikseen. Pysyvät päätökset kirjataan tähän tiedostoon.
+- Älä mainitse käyttöliittymässä tai kommenteissa muita tuotteita, palveluita tai sivustoja nimeltä, kun niitä ei tarvita toimintaan (pilvipalvelut, teemojen esikuvat). Booru-sivustot itse ovat tarpeellisia nimiä.

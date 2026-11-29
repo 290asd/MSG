@@ -54,5 +54,7 @@ jobs:
           printf '%s\n' "libmpv-2.dll is from $(basename mpv/*.7z) of https://github.com/zhongfly/mpv-winbuild (its LGPL build)." \
             "mpv is under the GNU Lesser General Public License 2.1 or later. Source: https://github.com/mpv-player/mpv at the" \
             "commit in the archive name; the build scripts: https://github.com/zhongfly/mpv-winbuild" > libmpv-2.dll.txt
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "MSG $TAG" --notes "MSG $TAG"
+          # A tag with a dash (v2.8.0-beta.1) is a beta: a pre-release, which the automatic update passes by.
+          pre=""; case "$TAG" in *-*) pre="--prerelease" ;; esac
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "MSG $TAG" --notes "MSG $TAG" $pre
           gh release upload "$TAG" MSG-windows-x64.exe MSG-windows-x64.exe.sha256 libmpv-2.dll libmpv-2.dll.sha256 libmpv-2.dll.txt --clobber
