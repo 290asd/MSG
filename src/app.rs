@@ -1286,8 +1286,14 @@ impl App {
             if slide.site_id == "LOCL" {
                 return self.notice("That file is already on your computer.");
             }
-            self.downloader.download_one(&slide.file_url, &slide.tags);
+            let name = downloads::download_name(&self.store, &slide, self.pool_name().as_deref());
+            self.downloader.download_one(&slide.file_url, &slide.tags, &name);
         }
+    }
+
+    /// The name of the pool being read, if it is one (a download's {pool}, beta).
+    fn pool_name(&self) -> Option<String> {
+        self.search.as_ref().filter(|_| self.mode == Mode::Slideshow).and_then(|s| s.pool()).map(|p| p.1.replace('_', " "))
     }
 
     fn copies_or(&self, url: &str) -> String {
@@ -1360,7 +1366,7 @@ impl App {
         let path = if super::net::web_url(&shown).is_none() {
             std::path::PathBuf::from(shown)
         } else {
-            match super::files::download_path(&self.store, &format!("downloads/{}", super::files::safe_file_name(&slide.file_url))) {
+            match super::files::download_path(&self.store, &downloads::download_name(&self.store, &slide, self.pool_name().as_deref())) {
                 Ok(path) => path,
                 Err(e) => return self.notice(e),
             }

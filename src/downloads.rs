@@ -3,6 +3,7 @@
 use super::files::{clean_file_name, download_path, list_local_media, safe_file_name};
 use super::net;
 use super::session::{Engine, Msg};
+use super::slide::Slide;
 use crate::store::Store;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -59,6 +60,45 @@ struct Auto {
     again: bool,
 }
 
+/// Beta (87): the template a download's name is made from when none is written.
+pub const DEFAULT_TEMPLATE: &str = "{artist}/{id}.{ext}";
+
+/// Where a download of `slide` goes in the download folder: downloads/<the file's own name>, or with the beta
+/// template (`betaNameTemplate`, `downloadTemplate`) its words filled in. `pool`: the name of the pool being read.
+pub fn download_name(store: &Store, slide: &Slide, pool: Option<&str>) -> String {
+    if !store.flag("betaNameTemplate") {
+        return format!("downloads/{}", safe_file_name(&slide.file_url));
+    }
+    let template = store.string("downloadTemplate").filter(|t| !t.trim().is_empty()).unwrap_or_else(|| DEFAULT_TEMPLATE.into());
+    format!("downloads/{}", from_template(&template, slide, pool))
+}
+
+/// The template's words ({site} {id} {md5} {artist} {name} {ext} {date} {pool}) filled in, each folder and the name
+/// made safe (no folder can lead out), and the file's ending added if the template has none.
+fn from_template(template: &str, slide: &Slide, pool: Option<&str>) -> String {
+    let own = safe_file_name(&slide.file_url);
+    let (stem, ext) = own.rsplit_once('.').unwrap_or((&own, ""));
+    let site = super::sites::Site::from_id(&slide.site_id).map_or(slide.site_id.clone(), |s| s.name().to_string());
+    let artist = super::settings_ui::artist_of(slide).unwrap_or_else(|| "unknown_artist".into());
+    let date = chrono::DateTime::from_timestamp(slide.timestamp(), 0).filter(|_| slide.timestamp() > 0).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
+    let id = super::slide::id_text(&slide.id);
+    let words = [("{site}", site.as_str()), ("{id}", &id), ("{md5}", &slide.md5), ("{artist}", &artist), ("{name}", stem), ("{ext}", ext), ("{date}", &date), ("{pool}", pool.unwrap_or(""))];
+    let mut parts: Vec<String> = template
+        .split(['/', '\\'])
+        .map(|part| clean_file_name(&words.iter().fold(part.to_string(), |p, (word, value)| p.replace(word, value))))
+        .filter(|p| !p.is_empty())
+        .collect();
+    match parts.last_mut() {
+        None => own,
+        Some(last) => {
+            if !template.contains("{ext}") && !ext.is_empty() {
+                *last = format!("{last}.{ext}");
+            }
+            parts.join("/")
+        }
+    }
+}
+
 pub struct Downloader {
     pub engine: Engine,
     tx: Sender<Msg>,
@@ -77,10 +117,10 @@ impl Downloader {
         engine.wake();
     }
 
-    /// <download folder>/downloads/<name>, overwriting, and its tags beside it.
-    pub fn download_one(&self, url: &str, tags: &str) {
-        let name = safe_file_name(url);
-        let target = match download_path(&self.engine.store, &format!("downloads/{name}")) {
+    /// <download folder>/`relative` (download_name), overwriting, and its tags beside it.
+    pub fn download_one(&self, url: &str, tags: &str, relative: &str) {
+        let name = relative.strip_prefix("downloads/").unwrap_or(relative).to_string();
+        let target = match download_path(&self.engine.store, relative) {
             Ok(t) => t,
             Err(e) => return Self::say(&self.engine, &self.tx, e),
         };
@@ -353,6 +393,19 @@ pub fn display_url(copies: &HashMap<String, String>, url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_from_a_template() {
+        let groups = serde_json::json!({"artist": ["some_artist"]}).as_object().cloned();
+        let slide = Slide { site_id: "E621".into(), id: Value::from(42), md5: "abc".into(), file_url: "https://x/aa/bb/abc.png?1".into(), date: "2025-11-29T12:00:00.000Z".into(), tag_groups: groups, ..Default::default() };
+        assert_eq!(from_template(DEFAULT_TEMPLATE, &slide, None), "some_artist/42.png");
+        assert_eq!(from_template("{site}/{pool}/{date} {md5}", &slide, Some("My: pool")), "e621/My_ pool/2025-11-29 abc.png");
+        // No way out of the folder, and nothing left of a template is the file's own name.
+        assert_eq!(from_template("../../{name}", &slide, None), "abc.png");
+        assert_eq!(from_template("{pool}", &slide, None), "abc.png");
+        let unknown = Slide { tag_groups: None, ..slide };
+        assert_eq!(from_template(DEFAULT_TEMPLATE, &unknown, None), "unknown_artist/42.png");
+    }
 
     #[test]
     fn tags_go_beside_the_file_and_come_back() {

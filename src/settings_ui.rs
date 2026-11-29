@@ -37,6 +37,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Slideshow", "betaTempoKeys", "+ and − change the seconds a slide"),
     ("Slideshow", "betaFileActions", "Copy the post's link and show the file in its folder, from hotkeys or the side panel"),
     ("Sites & accounts", "betaE926", "e621 as e926: its safe-only twin, with the same accounts and favorites"),
+    ("Downloads & storage", "betaNameTemplate", "Name downloads from a template, like {artist}/{id}.{ext}"),
     ("Hotkeys", "betaPanicKey", "Panic key (F12): hides the window at once, stops the slideshow and turns the sound off"),
 ];
 
@@ -817,6 +818,15 @@ impl App {
             "betaTransitions" if on => pick(self, ui, "Transition", "transition", &super::app::TRANSITIONS, 6),
             "betaKenBurns" if on => pick(self, ui, "Movement", "kenBurns", &super::app::KEN_BURNS, 3),
             "betaFitModes" if on => pick(self, ui, "Fit", "fitMode", &super::app::FIT_MODES, 0),
+            // Beta (87): in the download folder's "downloads".
+            "betaNameTemplate" if on => {
+                let mut text = self.text("downloadTemplate");
+                let edit = egui::TextEdit::singleline(&mut text).hint_text(super::downloads::DEFAULT_TEMPLATE).desired_width(280.0);
+                if theme::row(ui, "Template", |ui| ui.add(edit).changed()) {
+                    self.set("downloadTemplate", json!(text));
+                }
+                theme::note(ui, "Words: {artist} {site} {id} {md5} {name} (the file's own) {ext} {date} {pool}. A / makes a folder.");
+            }
             _ => {}
         }
     }
