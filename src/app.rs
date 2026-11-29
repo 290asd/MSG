@@ -276,13 +276,43 @@ struct OnScreen {
     was: String,
     was_rect: egui::Rect,
     at: Option<Instant>,
+    /// Whose picture it is: its thumbnail giving way to it is no change of slide.
+    post: (String, String),
+    /// Beta (32): how the change goes, and whether to the next one.
+    style: &'static str,
+    forward: bool,
 }
 
 impl Default for OnScreen {
     fn default() -> OnScreen {
-        OnScreen { url: String::new(), rect: egui::Rect::NOTHING, was: String::new(), was_rect: egui::Rect::NOTHING, at: None }
+        OnScreen { url: String::new(), rect: egui::Rect::NOTHING, was: String::new(), was_rect: egui::Rect::NOTHING, at: None, post: Default::default(), style: "fade", forward: true }
     }
 }
+
+/// Beta (32): the ways a picture comes in (Settings › Beta), and "random" that takes one of them each time.
+pub const TRANSITIONS: [(&str, &str); 7] = [("fade", "Fade"), ("slide", "Slide"), ("cover", "Cover"), ("zoom", "Zoom"), ("dip", "Dip"), ("wipe", "Wipe"), ("random", "Mixed")];
+
+/// Beta (32): where and how the picture before and the new one are drawn `k` (0–1) into a change: (place, alpha,
+/// clip) each. `forward`: to the next one, so the new one comes from the right.
+fn transition(style: &str, k: f32, forward: bool, was: egui::Rect, now: egui::Rect, area: egui::Rect) -> [(egui::Rect, f32, egui::Rect); 2] {
+    let e = k * k * (3.0 - 2.0 * k);
+    let side = if forward { area.width() } else { -area.width() };
+    let grow = |r: egui::Rect, s: f32| egui::Rect::from_center_size(r.center(), r.size() * s);
+    match style {
+        "slide" => [(was.translate(Vec2::new(-side * e, 0.0)), 1.0, area), (now.translate(Vec2::new(side * (1.0 - e), 0.0)), 1.0, area)],
+        "cover" => [(was, 1.0, area), (now.translate(Vec2::new(side * (1.0 - e), 0.0)), 1.0, area)],
+        "zoom" => [(grow(was, 1.0 + 0.12 * e), 1.0 - e, area), (grow(now, 0.88 + 0.12 * e), e, area)],
+        "dip" => [(was, (1.0 - 2.0 * k).max(0.0), area), (now, (2.0 * k - 1.0).max(0.0), area)],
+        "wipe" => {
+            let edge = if forward { area.left() + area.width() * e } else { area.right() - area.width() * e };
+            let clip = if forward { egui::Rect::from_min_max(area.min, egui::pos2(edge, area.bottom())) } else { egui::Rect::from_min_max(egui::pos2(edge, area.top()), area.max) };
+            [(was, 1.0, area), (now, 1.0, clip)]
+        }
+        // The old one stays nearly whole until the new one covers it: no dip towards the background halfway.
+        _ => [(was, 1.0 - k * k * k, area), (now, k, area)],
+    }
+}
+
 
 /// What a backup file is opened for (Downloads & storage, the welcome page).
 #[derive(Clone, Copy)]
@@ -2463,6 +2493,27 @@ impl App {
         }
     }
 
+    /// A picture in `place` with `alpha`, cut to `clip` (a change of slide).
+    fn draw_clipped(&mut self, ui: &mut egui::Ui, (place, alpha, clip): (egui::Rect, f32, egui::Rect), url: &str, elapsed: Duration) {
+        let mut cut = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()));
+        cut.set_clip_rect(clip.intersect(ui.clip_rect()));
+        self.draw_picture(&cut, place, url, alpha, elapsed);
+    }
+
+    /// Beta (32): the transition chosen in Settings › Beta (Mixed, or none chosen: one of them at random), else the
+    /// plain fade.
+    fn transition_style(&self) -> &'static str {
+        use rand::seq::SliceRandom;
+        if !self.flag("betaTransitions") {
+            return "fade";
+        }
+        let chosen = self.text("transition");
+        match TRANSITIONS.iter().find(|t| t.0 == chosen && t.0 != "random") {
+            Some(t) => t.0,
+            None => TRANSITIONS[..6].choose(&mut rand::thread_rng()).map_or("fade", |t| t.0),
+        }
+    }
+
     fn viewer(&mut self, ui: &mut egui::Ui) {
         let rect = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(rect, Sense::click_and_drag());
@@ -2525,20 +2576,25 @@ impl App {
         }
         if showing != self.on_screen.url {
             let was = std::mem::take(&mut self.on_screen);
-            self.on_screen = OnScreen { url: showing.clone(), was: was.url, was_rect: was.rect, rect: place, at: Some(Instant::now()) };
+            // Beta (32): the way it comes in; its own thumbnail giving way to it only fades.
+            let style = if was.post == slide.key() { "fade" } else { self.transition_style() };
+            self.on_screen = OnScreen { url: showing.clone(), was: was.url, was_rect: was.rect, rect: place, at: Some(Instant::now()), post: slide.key(), style, forward: self.step >= 0 };
         }
         self.on_screen.rect = place;
-        let k = match (self.on_screen.at, theme::smooth() > 0.0 && !self.on_screen.was.is_empty()) {
-            (Some(at), true) => (at.elapsed().as_secs_f32() / theme::smooth()).min(1.0),
+        let length = theme::smooth() * if self.flag("betaTransitions") { 4.5 } else { 1.0 };
+        let k = match (self.on_screen.at, length > 0.0 && !self.on_screen.was.is_empty()) {
+            (Some(at), true) => (at.elapsed().as_secs_f32() / length).min(1.0),
             _ => 1.0,
         };
         if k < 1.0 {
             ui.ctx().request_repaint();
             let (was, was_rect) = (self.on_screen.was.clone(), self.on_screen.was_rect);
-            // The old one stays nearly whole until the new one covers it: no dip towards the background halfway.
-            self.draw_picture(ui, was_rect, &was, 1.0 - k * k * k, elapsed);
+            let [old, new] = transition(self.on_screen.style, k, self.on_screen.forward, was_rect, place, rect);
+            self.draw_clipped(ui, old, &was, elapsed);
+            self.draw_clipped(ui, new, &showing, elapsed);
+        } else {
+            self.draw_picture(ui, place, &showing, 1.0, elapsed);
         }
-        self.draw_picture(ui, place, &showing, k, elapsed);
         if faved {
             fave_mark(ui, place);
         }
@@ -3387,5 +3443,20 @@ mod tests {
         // The same screen with its search read again is no new screen.
         note(&mut back, &mut here, home, Some(2));
         assert_eq!(back.len(), 2);
+    }
+
+    #[test]
+    fn transitions_start_at_the_old_picture_and_end_at_the_new() {
+        let area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::new(100.0, 50.0));
+        let (was, now) = (area.shrink(5.0), area.shrink(10.0));
+        for (style, _) in TRANSITIONS {
+            let [old, new] = transition(style, 0.0, true, was, now, area);
+            assert!(old.1 > 0.99 && old.0 == was, "{style} starts with the old one whole");
+            assert!(new.1 < 0.01 || new.0.left() >= area.right() || new.2.width() <= 0.0 || style == "random", "{style} starts with the new one hidden");
+            let [_, new] = transition(style, 1.0, true, was, now, area);
+            assert!(new.1 > 0.99 && new.0 == now && new.2.contains_rect(now), "{style} ends with the new one in place");
+        }
+        // Back to the one before, the new one comes from the left.
+        assert!(transition("slide", 0.0, false, was, now, area)[1].0.right() <= area.left());
     }
 }

@@ -28,6 +28,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Search", "betaSimilar", "Similar posts in a post's links (e621)"),
     ("Filtering", "betaBlurExplicit", "Blur explicit posts in mosaics until the pointer is over them"),
     ("Filtering", "betaBlacklistLines", "Blacklist as on e621: a line hides a post when all of it matches, with -tag, ~tag, rating:, type: and score:"),
+    ("Slideshow", "betaTransitions", "Transitions: how the next picture comes in (follows the Animations speed, Settings › Appearance)"),
     ("Slideshow", "betaSlideTime", "Time by the picture: comic pages and text twice as long, a gif to the end of its animation"),
     ("Slideshow", "betaInfoLine", "An info line in the corner: artist, score, day and the place in the list"),
     ("Slideshow", "betaShuffle", "Shuffle any list, from a hotkey or the side panel"),
@@ -773,28 +774,46 @@ impl App {
             theme::group(ui, group, |ui| {
                 for (_, key, label) in BETA.iter().filter(|b| b.0 == group) {
                     let changed = self.check(ui, key, label);
-                    // Beta (117): the size now, as it was left or back to normal.
-                    if *key == "betaUiScale" {
-                        let ctx = ui.ctx().clone();
-                        let on = self.flag(key);
-                        if changed {
-                            ctx.set_zoom_factor(if on { self.number("uiScale") as f32 } else { 1.0 });
-                        }
-                        // Taken into use when let go: the window would change size under the pointer.
-                        let held = egui::Id::new("interface size held");
-                        let mut zoom = ctx.data(|d| d.get_temp::<f32>(held)).unwrap_or(ctx.zoom_factor());
-                        if on {
-                            let slider = theme::row(ui, "Size of the interface", |ui| ui.add(egui::Slider::new(&mut zoom, 0.75..=2.0).fixed_decimals(2)));
-                            if slider.dragged() {
-                                ctx.data_mut(|d| d.insert_temp(held, zoom));
-                            } else if slider.drag_stopped() || slider.changed() {
-                                ctx.data_mut(|d| d.remove::<f32>(held));
-                                ctx.set_zoom_factor(zoom);
-                            }
-                        }
-                    }
+                    self.beta_extra(ui, key, changed);
                 }
             });
+        }
+    }
+
+    /// What some beta switches bring with them, under the switch while it is on.
+    fn beta_extra(&mut self, ui: &mut egui::Ui, key: &str, changed: bool) {
+        let on = self.flag(key);
+        let pick = |app: &mut App, ui: &mut egui::Ui, label: &str, setting: &str, options: &[(&str, &str)], none: usize| {
+            let now = app.text(setting);
+            let chosen = options.iter().position(|o| o.0 == now).unwrap_or(none);
+            let names: Vec<&str> = options.iter().map(|o| o.1).collect();
+            if let Some(n) = theme::row(ui, label, |ui| theme::choice(ui, &names, chosen)) {
+                app.set(setting, json!(options[n].0));
+            }
+        };
+        match key {
+            // Beta (117): the size now, as it was left or back to normal.
+            "betaUiScale" => {
+                let ctx = ui.ctx().clone();
+                if changed {
+                    ctx.set_zoom_factor(if on { self.number("uiScale") as f32 } else { 1.0 });
+                }
+                // Taken into use when let go: the window would change size under the pointer.
+                let held = egui::Id::new("interface size held");
+                let mut zoom = ctx.data(|d| d.get_temp::<f32>(held)).unwrap_or(ctx.zoom_factor());
+                if on {
+                    let slider = theme::row(ui, "Size of the interface", |ui| ui.add(egui::Slider::new(&mut zoom, 0.75..=2.0).fixed_decimals(2)));
+                    if slider.dragged() {
+                        ctx.data_mut(|d| d.insert_temp(held, zoom));
+                    } else if slider.drag_stopped() || slider.changed() {
+                        ctx.data_mut(|d| d.remove::<f32>(held));
+                        ctx.set_zoom_factor(zoom);
+                    }
+                }
+            }
+            // Beta (32): Mixed when nothing is chosen.
+            "betaTransitions" if on => pick(self, ui, "Transition", "transition", &super::app::TRANSITIONS, 6),
+            _ => {}
         }
     }
 
