@@ -22,6 +22,7 @@ const TILE_RADIUS: u8 = 8;
 const BETA: &[(&str, &str, &str)] = &[
     ("Home", "betaFollowImport", "Follow many at once: paste a list of artists or tags (Home › Following)"),
     ("Search", "betaSimilar", "Similar posts in a post's links (e621)"),
+    ("Filtering", "betaBlurExplicit", "Blur explicit posts in mosaics until the pointer is over them"),
     ("Slideshow", "betaShuffle", "Shuffle any list, from a hotkey or the side panel"),
     ("Slideshow", "betaTempoKeys", "+ and − change the seconds a slide"),
     ("Slideshow", "betaFileActions", "Copy the post's link and show the file in its folder, from hotkeys or the side panel"),
@@ -1118,13 +1119,14 @@ impl App {
                 }
             }
             let (mut hovered_post, mut hover_motion) = (None, None);
+            let blur = self.flag("betaBlurExplicit");
             for (n, cell) in cells.iter().enumerate().filter(|(_, c)| c.intersects(viewport)) {
                 let tile = cell.translate(origin);
                 // What the tile needs of its post, without a copy of the post on every frame.
                 let hovered = ui.rect_contains_pointer(tile);
                 let slide = &self.list()[n];
                 let (video, url, faved) = (slide.media_type == MediaType::Video, url_of(slide), self.fav.contains(slide));
-                let gif = slide.media_type == MediaType::Gif;
+                let (gif, veiled) = (slide.media_type == MediaType::Gif, blur && slide.explicit);
                 // A gif or video under the pointer moves in its tile (after a moment, so a pass over the mosaic loads nothing).
                 let motion = (hovered && (video || gif)).then(|| super::downloads::display_url(&self.copies, &slide.file_url));
                 let artist = if hovered { artist_of(slide) } else { None };
@@ -1160,6 +1162,14 @@ impl App {
                         }
                     }
                     hover_motion = Some((file, since));
+                }
+                // Beta (60): an explicit post stays blurred until the pointer is over it.
+                if veiled {
+                    let k = ctx.animate_bool_with_time(id.with("blur"), !hovered, theme::smooth());
+                    if k > 0.0 {
+                        let look = super::glass::Look { radius: TILE_RADIUS as f32, tint: egui::Color32::TRANSPARENT, passes: 6 };
+                        ui.painter().add(super::glass::frost(&ctx, tile, look, k));
+                    }
                 }
                 if !favorites && faved {
                     ui.painter().rect_stroke(tile, TILE_RADIUS, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);

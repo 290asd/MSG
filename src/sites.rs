@@ -479,6 +479,7 @@ fn e621(c: &Config, post: &Value) -> Option<Slide> {
     let tags = e621_tags(post);
     let kind = c.accepts(&url, post.get("rating").and_then(Value::as_str), &tags)?;
     Some(Slide {
+        explicit: post.get("rating").and_then(Value::as_str).is_some_and(|r| r.starts_with('e')),
         site_id: "E621".into(),
         preview_file_url: post.get("preview").and_then(|p| str_of(p, "url")).unwrap_or(&url).to_string(),
         sample_file_url: post.get("sample").and_then(|p| str_of(p, "url")).map(String::from),
@@ -514,6 +515,7 @@ fn danbooru(c: &Config, post: &Value) -> Option<Slide> {
     }
     let id = post.get("id")?.clone();
     Some(Slide {
+        explicit: post.get("rating").and_then(Value::as_str).is_some_and(|r| r.starts_with('e')),
         site_id: "DANB".into(),
         viewable_website_post_url: format!("{base}/posts/{}", id_text(&id)),
         preview_file_url: preview,
@@ -543,6 +545,7 @@ fn moebooru(c: &Config, site: Site, post: &Value) -> Option<Slide> {
     let created = post.get("created_at");
     let seconds = created.and_then(|v| v.get("s")).or(created).map(id_text).unwrap_or_default();
     Some(Slide {
+        explicit: post.get("rating").and_then(Value::as_str).is_some_and(|r| r.starts_with('e')),
         site_id: site.id().into(),
         viewable_website_post_url: format!("{}/post/show/{}", site.url(), id_text(&id)),
         preview_file_url: str_of(post, "preview_url").unwrap_or(&file).into(),
@@ -570,6 +573,7 @@ fn philomena(c: &Config, site: Site, post: &Value) -> Option<Slide> {
     let kind = c.accepts(&full, Some(rating), &tags)?;
     let id = post.get("id")?.clone();
     Some(Slide {
+        explicit: rating == "e",
         site_id: site.id().into(),
         viewable_website_post_url: format!("{}/images/{}", site.url(), id_text(&id)),
         preview_file_url: str_of(reps, "thumb").unwrap_or(&full).into(),
@@ -648,6 +652,7 @@ fn dapi_post(c: &Config, site: Site, field: &dyn Fn(&str) -> String) -> Option<S
     let fix = |u: &str| if let Some(rest) = u.strip_prefix("//") { format!("https://{rest}") } else { u.to_string() };
     let view = format!("{}/index.php?page=post&s=view&id={id}", site.url());
     Some(Slide {
+        explicit: field("rating").starts_with('e'),
         site_id: site.id().into(),
         preview_file_url: if site == Site::Safebooru || preview.is_empty() { fix(&file) } else { fix(&preview) },
         viewable_website_post_url: view,

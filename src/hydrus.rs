@@ -238,6 +238,7 @@ fn slide_of(cfg: &Config, base: &str, m: &Value) -> Option<Slide> {
     let imported = m["file_services"]["current"].as_object().into_iter().flatten().filter_map(|(_, s)| s["time_imported"].as_i64()).min();
     let seconds = imported.or_else(|| m["time_modified"].as_i64()).unwrap_or(0);
     Some(Slide {
+        explicit: rating.as_deref().is_some_and(|r| r.starts_with('e')),
         site_id: "HYDR".into(),
         id: json!(id),
         preview_file_url: format!("{base}/get_files/thumbnail?file_id={id}"),

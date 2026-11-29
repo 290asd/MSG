@@ -39,6 +39,9 @@ pub struct Slide {
     /// Where the artist posted it (http(s) only).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<String>,
+    /// Rated explicit by its site (the mosaic's blur, beta). Saved only when it is.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub explicit: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
