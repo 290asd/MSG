@@ -102,6 +102,8 @@ pub enum Msg {
     PoolCounts(HashMap<u64, usize>),
     /// A post's notes (beta 43).
     Notes { key: (String, String), notes: Vec<Note> },
+    /// The For you page's searches and ranking, for the search of `generation` (algorithms 24).
+    ForYou { generation: u64, queries: Vec<String>, ranking: Arc<Ranking> },
     /// A pasted list checked on e621: the names to follow (renamed ones by their new name), those e621 doesn't
     /// know, and why it couldn't be asked.
     Follow { names: Vec<String>, unknown: Vec<String>, error: Option<String> },
@@ -251,6 +253,8 @@ pub struct Search {
     pub dry: usize,
     /// Beta (35): how many times the list was shuffled. Once it has been, each new page comes shuffled too.
     pub shuffled: u32,
+    /// Algorithms (24): the For you page's order; each page comes ordered by it, without the favorites.
+    pub rank: Option<Arc<Ranking>>,
 }
 
 /// How many pages that add nothing are read on without the user scrolling: a blacklist that hides everything
@@ -275,7 +279,16 @@ impl Search {
             home: None,
             dry: 0,
             shuffled: 0,
+            rank: None,
         }
+    }
+
+    /// Algorithms (24): the For you page's searches (on e621) and order, once they are worked out.
+    pub fn take_for_you(&mut self, queries: Vec<String>, rank: Arc<Ranking>) {
+        self.cursors = queries.into_iter().map(|q| Cursor { query: Some(q), ..Cursor::new(Site::E621) }).collect();
+        self.basis = self.cursors.iter().map(|c| (c.query.clone(), c.site)).collect();
+        self.rank = Some(rank);
+        self.loading = false;
     }
 
     /// Reads what Hydrus keeps under `tag` before the sites.
@@ -413,8 +426,11 @@ impl Search {
                     && (self.home.is_none() || s.viewable_website_post_url.is_empty() || self.seen.insert(s.viewable_website_post_url.clone()))
             })
             .collect();
-        // A pool keeps its own order.
-        if sites::pool_id(&self.text).is_none() {
+        // A pool keeps its own order; For you has its own (algorithms 24), and no favorites.
+        if let Some(rank) = &self.rank {
+            fresh.retain(|s| !rank.skip.contains(&s.key()));
+            fresh.sort_by(|a, b| rank.worth(b).total_cmp(&rank.worth(a)));
+        } else if sites::pool_id(&self.text).is_none() {
             let sort = if self.cfg.hot_rank && self.text.contains("hot:") { Sort::Hot } else { sort_method(&self.text) };
             sort_slides(&mut fresh, sort);
         }
@@ -595,6 +611,56 @@ pub async fn first_slide(engine: &Engine, sites: Vec<Site>, text: &str) -> Optio
         None
     })
     .await
+}
+
+/// Algorithms (24): what the For you page is ordered by: each tag's weight, and the posts that are favorites already.
+pub struct Ranking {
+    pub weights: HashMap<String, f32>,
+    pub skip: HashSet<(String, String)>,
+}
+
+impl Ranking {
+    /// A post's worth: its tags' weights, less for one with very many tags, and a little for its score.
+    pub fn worth(&self, slide: &Slide) -> f32 {
+        let tags: Vec<&str> = slide.tags.split_whitespace().collect();
+        let sum: f32 = tags.iter().filter_map(|t| self.weights.get(*t)).sum();
+        sum / (tags.len().max(1) as f32).sqrt() + 0.3 * (1.0 + slide.score.max(0) as f32).log10()
+    }
+}
+
+/// About how many posts e621 has, for how rare a tag is there.
+const E621_POSTS: f64 = 5_000_000.0;
+/// The For you page's searches: so many tags in each (with order:score and date:3days, within e621's 40), two of them.
+const FOR_YOU_TAGS: usize = 38;
+
+/// Algorithms (24): the For you page from the favorites' taste: each tag's weight is its taste times how rare it is on
+/// e621 (tags.json, for the 200 strongest; a tag e621 doesn't have is left out), and the heaviest ones ask e621 for
+/// the last three days' best (`~a ~b … order:score date:3days`). Answers with Msg::ForYou.
+pub fn for_you(engine: &Engine, tx: Sender<Msg>, generation: u64, taste: Vec<(String, f32)>, skip: HashSet<(String, String)>, blacklist: HashSet<String>) {
+    let engine = engine.clone();
+    engine.rt.clone().spawn(async move {
+        let strongest: Vec<(String, f32)> = taste.into_iter().filter(|(t, _)| !blacklist.contains(t) && !t.contains(':')).take(200).collect();
+        let mut counts: HashMap<String, f64> = HashMap::new();
+        for chunk in strongest.chunks(100) {
+            let list = urlencoding::encode(&chunk.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(",")).into_owned();
+            match super::downloads::e621_json(&engine, &format!("/tags.json?limit=320&search%5Bname%5D={list}")).await {
+                Ok(tags) => counts.extend(tags.as_array().into_iter().flatten().filter_map(|t| Some((t["name"].as_str()?.to_string(), t["post_count"].as_f64()?)))),
+                Err(e) => {
+                    let _ = tx.send(Msg::Notice(format!("For you couldn't ask e621 about your tags ({e}).")));
+                    return engine.wake();
+                }
+            }
+        }
+        let mut weights: Vec<(String, f32)> = strongest
+            .into_iter()
+            .filter_map(|(tag, taste)| counts.get(&tag).filter(|c| **c > 0.0).map(|c| (tag, taste * (E621_POSTS / c).ln().max(0.0) as f32)))
+            .collect();
+        weights.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let queries = weights.chunks(FOR_YOU_TAGS).take(2).map(|c| format!("{} order:score date:3days", c.iter().map(|(t, _)| format!("~{t}")).collect::<Vec<_>>().join(" "))).collect();
+        let ranking = Arc::new(Ranking { weights: weights.into_iter().collect(), skip });
+        let _ = tx.send(Msg::ForYou { generation, queries, ranking });
+        engine.wake();
+    });
 }
 
 /// Beta (43): a note on a post: where it is in the picture's own pixels (x, y, width, height) and what it says.

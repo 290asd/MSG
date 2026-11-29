@@ -22,6 +22,7 @@ const TILE_RADIUS: u8 = 8;
 const BETA: &[(&str, &str, &str)] = &[
     ("Appearance", "betaColors", "Your own accent colour, and OLED black for the dark look"),
     ("Appearance", "betaUiScale", "Interface size: the slider below, and Ctrl + / Ctrl − are kept for the next start"),
+    ("Home", "algoForYou", "Algorithms: a For you front page: the last three days on e621, ordered by your favorites' taste"),
     ("Home", "algoHotRank", "Algorithms: Hottest in hot order, as on e621 (the score and the age together: five days younger weighs as much as ten times the score)"),
     ("Home", "algoHotFollows", "Algorithms: Hottest from what you follow only (Home › Following)"),
     ("Home", "betaFollowImport", "Follow many at once: paste a list of artists or tags (Home › Following)"),
@@ -385,8 +386,9 @@ impl App {
     fn tab_home(&mut self, ui: &mut egui::Ui) {
         ui.heading("Home");
         theme::group(ui, "Front page", |ui| {
-            let chosen = if self.reading_home() { 0 } else if self.hot_home() { 1 } else { 2 };
-            if let Some(n) = theme::row(ui, "Show", |ui| theme::choice(ui, &["Mosaic", "Hottest", "Saved searches"], chosen)) {
+            let chosen = if self.reading_home() { 0 } else if self.hot_home() { 1 } else if self.for_you_home() { 3 } else { 2 };
+            let shown = if self.flag("algoForYou") { 4 } else { 3 };
+            if let Some(n) = theme::row(ui, "Show", |ui| theme::choice(ui, &["Mosaic", "Hottest", "Saved searches", "For you"][..shown], chosen)) {
                 self.set("frontPage", json!(super::app::FRONT_PAGES[n]));
             }
             let periods = ["day", "week", "month", "year"];

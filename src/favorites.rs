@@ -337,6 +337,32 @@ pub fn import(engine: &Engine, tx: Sender<Msg>) {
     });
 }
 
+/// Algorithms (24): what each tag of the favorites says of your taste, most first. Each favorite counts its tags by
+/// their kind (artists most, then characters, species, series and the others; meta words not at all), and the
+/// newer favorites more: the list keeps the newest last, and one counts half when 300 newer ones came after it.
+pub fn taste(items: &[Slide]) -> Vec<(String, f32)> {
+    const KINDS: [(&str, f32); 5] = [("artist", 3.0), ("character", 2.0), ("species", 1.5), ("copyright", 1.0), ("general", 1.0)];
+    let mut taste: HashMap<&str, f32> = HashMap::new();
+    for (i, item) in items.iter().enumerate() {
+        let recency = 0.5f32.powf((items.len() - 1 - i) as f32 / 300.0);
+        match &item.tag_groups {
+            Some(groups) => {
+                for (kind, weight) in KINDS {
+                    for tag in groups.get(kind).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                        if kind != "artist" || is_artist(tag) {
+                            *taste.entry(tag).or_default() += weight * recency;
+                        }
+                    }
+                }
+            }
+            None => item.tags.split_whitespace().for_each(|tag| *taste.entry(tag).or_default() += recency),
+        }
+    }
+    let mut taste: Vec<(String, f32)> = taste.into_iter().map(|(t, w)| (t.to_string(), w)).collect();
+    taste.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    taste
+}
+
 /// Beta (124): the favorites in numbers.
 pub struct Stats {
     pub total: usize,
@@ -412,6 +438,17 @@ pub fn throwback(items: &[Slide], today: chrono::NaiveDate) -> Vec<Slide> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn taste_from_the_favorites() {
+        let fav = |artist: &str, general: &[&str]| Slide { tag_groups: serde_json::json!({"artist": [artist], "general": general, "meta": ["hi_res"]}).as_object().cloned(), ..Default::default() };
+        let items = [fav("old_artist", &["fox"]), fav("new_artist", &["fox"])];
+        let taste = taste(&items);
+        // The artist weighs three times a tag, the newer favorite a little more, and meta words not at all.
+        assert_eq!(taste.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["new_artist", "old_artist", "fox"]);
+        assert!((taste[0].1 - 3.0).abs() < 1e-4 && taste[1].1 < 3.0 && taste[1].1 > 2.99);
+        assert!(!taste.iter().any(|t| t.0 == "hi_res"));
+    }
 
     #[test]
     fn favorites_in_numbers() {

@@ -48,7 +48,9 @@ const HOME_KEEP: Duration = Duration::from_secs(600);
 /// The Hottest front page's search, the period after it (`sites::site_query` makes it each site's age filter).
 const HOT_QUERY: &str = "order:score hot:";
 /// The front page's forms in the order of the switch and the setting.
-pub const FRONT_PAGES: [&str; 3] = ["reading", "hot", "search"];
+pub const FRONT_PAGES: [&str; 4] = ["reading", "hot", "search", "foryou"];
+/// Algorithms (24): the For you page's search; its own searches are worked out from the favorites (session::for_you).
+pub const FOR_YOU: &str = "msg:for-you";
 /// How long typing has to pause before the sites are asked for tags.
 const SUGGEST_WAIT: Duration = Duration::from_millis(180);
 /// The player's address for a mosaic tile's muted preview (see `sync_video`).
@@ -631,6 +633,8 @@ impl App {
             app.open_reading();
         } else if app.hot_home() {
             app.open_hot();
+        } else if app.for_you_home() {
+            app.open_for_you();
         }
         app.here = app.screen();
         app
@@ -657,7 +661,17 @@ impl App {
 
     /// The front page is the reading list's mosaic, unless the quick search cards were chosen.
     pub fn reading_home(&self) -> bool {
-        !matches!(self.text("frontPage").as_str(), "search" | "hot")
+        !matches!(self.text("frontPage").as_str(), "search" | "hot") && !self.for_you_home()
+    }
+
+    /// Algorithms (24): the front page is For you (with its switch on; else the mosaic).
+    pub fn for_you_home(&self) -> bool {
+        self.text("frontPage") == "foryou" && self.flag("algoForYou")
+    }
+
+    /// Algorithms (24): the For you page is the page on top.
+    pub fn on_for_you(&self) -> bool {
+        self.on_mosaic() && self.mode == Mode::Slideshow && self.search.as_ref().is_some_and(|s| s.text == FOR_YOU)
     }
 
     /// The front page is the hottest posts of the chosen time (`hotPeriod`).
@@ -822,7 +836,7 @@ impl App {
 
     /// The front page is showing, in either of its forms.
     pub fn on_home(&self) -> bool {
-        self.on_reading() || self.on_hot() || (!self.covered() && self.mode == Mode::Slideshow && self.search.is_none())
+        self.on_reading() || self.on_hot() || self.on_for_you() || (!self.covered() && self.mode == Mode::Slideshow && self.search.is_none())
     }
 
     /// From the mosaic to the slideshow, running from the first post.
@@ -1015,6 +1029,34 @@ impl App {
         }
     }
 
+    /// Algorithms (24): new posts on e621 ordered by your favorites' taste. The page shows at once, and its searches
+    /// follow when e621 has told how rare your tags are (Msg::ForYou).
+    pub fn open_for_you(&mut self) {
+        self.mode = Mode::Slideshow;
+        self.show_pools = false;
+        self.show_settings = false;
+        self.show_mosaic = true;
+        if self.search.as_ref().is_some_and(|s| s.text == FOR_YOU) {
+            return;
+        }
+        let taste = favorites::taste(&self.fav.items);
+        if taste.is_empty() {
+            return self.notice("For you is made from your favorites: fave some posts first.");
+        }
+        self.generation += 1;
+        self.close_search_list();
+        self.query.clear();
+        self.set_aside_search();
+        let mut search = Search::new(self.generation, FOR_YOU, vec![], &self.store);
+        search.loading = true;
+        self.search = Some(search);
+        self.reading_list = false;
+        self.cur[Mode::Slideshow as usize] = 0;
+        self.shown_at = None;
+        let skip = self.fav.items.iter().map(Slide::key).collect();
+        session::for_you(&self.engine, self.tx.clone(), self.generation, taste, skip, session::config(&self.store).blacklist);
+    }
+
     /// The search as it would start now, with the settings as they are now (nothing is read yet).
     fn search_now(&self, search: &Search) -> Search {
         if self.reading_list {
@@ -1032,7 +1074,8 @@ impl App {
 
     /// No setting the search reads has changed since it started: what it has loaded can be shown as it is.
     fn search_current(&self) -> bool {
-        self.search.as_ref().is_some_and(|s| s.same_as(&self.search_now(s)))
+        // For you is made again only from Home on it (algorithms 24).
+        self.search.as_ref().is_some_and(|s| s.text == FOR_YOU || s.same_as(&self.search_now(s)))
     }
 
     /// After the settings page: the search starts again only if a setting it reads was changed there.
@@ -1219,6 +1262,12 @@ impl App {
                 Msg::PoolCounts(counts) => self.pool_counts.extend(counts),
                 Msg::Notes { key, notes } => {
                     self.notes.insert(key, notes);
+                }
+                Msg::ForYou { generation, queries, ranking } => {
+                    if let Some(search) = self.search.as_mut().filter(|s| s.generation == generation) {
+                        search.take_for_you(queries, ranking);
+                        search.load_more(&self.engine, self.tx.clone());
+                    }
                 }
                 Msg::Follow { names, unknown, error } => {
                     let added = self.follow_all(&names);
@@ -1576,6 +1625,13 @@ impl App {
                 self.hot_back = 0;
                 self.open_hot();
             }
+            // Asked for on the page itself: made again.
+            "home" if self.for_you_home() => {
+                if self.on_for_you() {
+                    self.search = None;
+                }
+                self.open_for_you();
+            }
             "home" => {
                 self.mode = Mode::Slideshow;
                 self.set_aside_search();
@@ -1899,8 +1955,15 @@ impl App {
 
     /// The two forms of the front page; the choice is the Front page setting.
     fn home_switch(&mut self, ui: &mut egui::Ui) {
-        let chosen = if self.on_reading() { 0 } else if self.on_hot() { 1 } else { 2 };
-        let names = if self.compact(ui) { [(icon::MOSAIC, ""), (icon::HOT, ""), (icon::SAVED, "")] } else { [(icon::MOSAIC, "Mosaic"), (icon::HOT, "Hottest"), (icon::SAVED, "Saved searches")] };
+        let chosen = if self.on_reading() { 0 } else if self.on_hot() { 1 } else if self.on_for_you() { 3 } else { 2 };
+        let mut names = vec![(icon::MOSAIC, "Mosaic"), (icon::HOT, "Hottest"), (icon::SAVED, "Saved searches")];
+        // Algorithms (24).
+        if self.flag("algoForYou") {
+            names.push((icon::HEART, "For you"));
+        }
+        if self.compact(ui) {
+            names.iter_mut().for_each(|n| n.1 = "");
+        }
         if let Some(n) = theme::segmented(ui, &names, chosen) {
             if n != chosen {
                 self.set("frontPage", json!(FRONT_PAGES[n]));
@@ -1916,7 +1979,7 @@ impl App {
                 let cover = self.search.as_ref().and_then(|s| s.slides.first().map(|x| x.preview_file_url.clone())).unwrap_or_default();
                 self.save_pool(pool.0, pool.1, pool.2, cover);
             }
-        } else if let Some(tags) = self.search.as_ref().map(|s| s.text.clone()).filter(|t| !t.is_empty() && !self.reading_list && !t.starts_with(HOT_QUERY)) {
+        } else if let Some(tags) = self.search.as_ref().map(|s| s.text.clone()).filter(|t| !t.is_empty() && !self.reading_list && !t.starts_with(HOT_QUERY) && t != FOR_YOU) {
             let following = session::following(&self.store).iter().any(|(t, _, _)| *t == tags);
             let word = if self.compact(ui) { "" } else if following { "Following" } else { "Follow" };
             let text = (theme::glyph(if following { icon::FOLLOWING } else { icon::FOLLOW }, 14.0), word);
