@@ -11,7 +11,7 @@ use tokio::io::AsyncWriteExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc::Sender, Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::time::sleep;
 
 #[derive(PartialEq)]
@@ -26,17 +26,33 @@ async fn download_file(engine: &Engine, url: &str, path: &Path) -> Result<Outcom
     if std::fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false) {
         return Ok(Outcome::Skipped);
     }
-    let mut response = net::get(&engine.client, &engine.store, url, Duration::from_secs(600)).await?;
+    // Beta (91): bytes a second for all the downloads together. The time limit is for the whole file, so a limited
+    // one gets a day.
+    let rate = (engine.store.flag("betaSpeedLimit") && engine.store.number("downloadLimitKB") > 0.0).then(|| engine.store.number("downloadLimitKB") * 1024.0);
+    let mut response = net::get(&engine.client, &engine.store, url, Duration::from_secs(if rate.is_some() { 86400 } else { 600 })).await?;
     let part = PathBuf::from(format!("{}.part", path.to_string_lossy()));
     // tokio's file, so a slow disk doesn't hold up one of the four threads every other request needs.
     let mut file = tokio::fs::File::create(&part).await.map_err(|e| e.to_string())?;
     while let Some(chunk) = response.chunk().await.map_err(|_| "network error".to_string())? {
         file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+        if let Some(rate) = rate {
+            static FREE_AT: Mutex<Option<Instant>> = Mutex::new(None);
+            let wait = book(&mut FREE_AT.lock().unwrap(), Instant::now(), chunk.len(), rate);
+            sleep(wait).await;
+        }
     }
     file.flush().await.map_err(|e| e.to_string())?;
     drop(file);
     tokio::fs::rename(&part, path).await.map_err(|e| e.to_string())
         .map(|_| Outcome::Downloaded)
+}
+
+/// Beta (91): the downloads share one clock: a piece books the time it takes at `rate` (bytes a second) after the
+/// pieces before it, and waits until then. A pause saves up nothing.
+fn book(free_at: &mut Option<Instant>, now: Instant, bytes: usize, rate: f64) -> Duration {
+    let end = free_at.filter(|t| *t > now).unwrap_or(now) + Duration::from_secs_f64(bytes as f64 / rate);
+    *free_at = Some(end);
+    end - now
 }
 
 /// The post's tags beside the file, one a line (`a.jpg` → `a.jpg.txt`, the sidecar Hydrus imports), so a
@@ -420,6 +436,15 @@ mod tests {
         std::fs::write(dir.join("b.png.txt"), "Blue Sky\n\n  wolf \n").unwrap();
         assert_eq!(super::super::files::sidecar_tags(&dir.join("b.png").to_string_lossy()).as_deref(), Some("blue_sky wolf"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_downloads_share_the_limit() {
+        let (mut free, now) = (None, Instant::now());
+        assert_eq!(book(&mut free, now, 500, 1000.0), Duration::from_millis(500));
+        // Another download at the same time waits behind it.
+        assert_eq!(book(&mut free, now, 500, 1000.0), Duration::from_millis(1000));
+        assert_eq!(book(&mut free, now + Duration::from_secs(10), 500, 1000.0), Duration::from_millis(500));
     }
 
     #[test]

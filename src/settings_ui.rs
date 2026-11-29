@@ -52,6 +52,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Favorites", "betaCleanup", "Clean up favorites: Delete removes the favorite on the screen at once, Ctrl+Z puts it back"),
     ("Downloads & storage", "betaDownloadFaves", "A download becomes a favorite too"),
     ("Downloads & storage", "betaNameTemplate", "Name downloads from a template, like {artist}/{id}.{ext}"),
+    ("Downloads & storage", "betaSpeedLimit", "A speed limit for downloads: the Download button, Download all and the offline copies together"),
     ("Hotkeys", "betaMoreKeys", "More hotkeys: sound off and on (M), and fullscreen (F11) to any key"),
     ("Hotkeys", "betaPanicKey", "Panic key (F12): hides the window at once, stops the slideshow and turns the sound off"),
 ];
@@ -960,6 +961,13 @@ impl App {
                     }
                 });
                 theme::note(ui, "Right-click MSG.scr and choose Install. It shows your favorites in a random order (without any, the front page), and a key, a click or a move of the mouse ends it. Make it again after an update.");
+            }
+            // Beta (91).
+            "betaSpeedLimit" if on => {
+                let mut kb = self.number("downloadLimitKB");
+                if theme::row(ui, "At most (KB/s)", |ui| ui.add(egui::DragValue::new(&mut kb).range(16.0..=1_000_000.0).speed(16.0)).changed()) {
+                    self.set("downloadLimitKB", json!(kb.round()));
+                }
             }
             // Beta (55, 56).
             "betaSeen" if on => {
