@@ -22,6 +22,7 @@ const TILE_RADIUS: u8 = 8;
 const BETA: &[(&str, &str, &str)] = &[
     ("Home", "betaFollowImport", "Follow many at once: paste a list of artists or tags (Home › Following)"),
     ("Home", "betaHotDays", "Hottest of earlier days, weeks …: ◀ and ▶ by the Hottest switch"),
+    ("Home", "betaThrowback", "Throwback: the front page mosaic starts with favorites posted on this day in earlier years, or one old favorite"),
     ("Search", "betaSimilar", "Similar posts in a post's links (e621)"),
     ("Filtering", "betaBlurExplicit", "Blur explicit posts in mosaics until the pointer is over them"),
     ("Slideshow", "betaShuffle", "Shuffle any list, from a hotkey or the side panel"),

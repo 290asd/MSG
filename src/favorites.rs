@@ -326,9 +326,38 @@ pub fn import(engine: &Engine, tx: Sender<Msg>) {
     });
 }
 
+/// Beta (28): favorites posted on this day in earlier years (three at most, picked at random, the newest first),
+/// or else one at random of those over a year old.
+pub fn throwback(items: &[Slide], today: chrono::NaiveDate) -> Vec<Slide> {
+    use chrono::Datelike;
+    let day = |s: &Slide| Some(s.timestamp()).filter(|t| *t > 0).and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|t| t.with_timezone(&chrono::Local).date_naive());
+    let this_day: Vec<&Slide> = items.iter().filter(|s| day(s).is_some_and(|d| d.year() < today.year() && (d.month(), d.day()) == (today.month(), today.day()))).collect();
+    let mut rng = rand::thread_rng();
+    let mut chosen: Vec<Slide> = if this_day.is_empty() {
+        let old: Vec<&Slide> = items.iter().filter(|s| day(s).is_some_and(|d| d <= today - chrono::Duration::days(365))).collect();
+        old.choose(&mut rng).map(|s| vec![(*s).clone()]).unwrap_or_default()
+    } else {
+        this_day.choose_multiple(&mut rng, 3).map(|s| (*s).clone()).collect()
+    };
+    chosen.sort_by_key(|s| std::cmp::Reverse(s.timestamp()));
+    chosen
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn throwback_is_this_day_in_earlier_years() {
+        let fav = |date: &str| Slide { date: date.into(), md5: date.into(), ..Default::default() };
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+        let items = [fav("2025-11-29T12:00:00.000Z"), fav("2026-11-29T12:00:00.000Z"), fav("2020-05-01T12:00:00.000Z"), fav("2019-11-29T12:00:00.000Z")];
+        assert_eq!(throwback(&items, today), [items[0].clone(), items[3].clone()]);
+        // None on this day: one over a year old.
+        let items = [fav("2026-11-29T12:00:00.000Z"), fav("2026-06-01T12:00:00.000Z"), fav("2020-05-01T12:00:00.000Z")];
+        assert_eq!(throwback(&items, today), [items[2].clone()]);
+        assert!(throwback(&items[..2], today).is_empty());
+    }
 
     #[test]
     fn tag_filter() {

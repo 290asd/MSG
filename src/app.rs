@@ -993,6 +993,9 @@ impl App {
         }
         let mut now = now;
         now.generation = self.generation;
+        if self.flag("betaThrowback") {
+            now.pin(favorites::throwback(&self.fav.items, chrono::Local::now().date_naive()));
+        }
         self.search = Some(now);
         self.cur[Mode::Slideshow as usize] = 0;
         self.load_more();

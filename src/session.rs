@@ -292,6 +292,15 @@ impl Search {
         search
     }
 
+    /// Beta (28): posts that come first, before the pages (the front page's throwback favorites); a page doesn't
+    /// bring them again.
+    pub fn pin(&mut self, slides: Vec<Slide>) {
+        for s in &slides {
+            self.seen.extend([s.md5.clone(), s.viewable_website_post_url.clone()].into_iter().filter(|k| !k.is_empty()));
+        }
+        self.slides.extend(slides);
+    }
+
     /// Would give the same posts as `other` (same words, sites and filters): no need to read it again.
     pub fn same_as(&self, other: &Search) -> bool {
         self.text == other.text && self.basis == other.basis && self.cfg == other.cfg && self.include_dupes == other.include_dupes
