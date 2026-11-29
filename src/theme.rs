@@ -48,6 +48,7 @@ pub mod icon {
     pub const PALETTE: char = '\u{e1dd}';
     pub const KEYBOARD: char = '\u{e284}';
     pub const INFO: char = '\u{e0f9}';
+    pub const BETA: char = '\u{e0d5}';
 }
 
 /// The colours of a theme.

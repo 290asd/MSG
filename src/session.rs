@@ -84,6 +84,35 @@ pub enum Msg {
     Suggestions { token: u64, tags: Vec<(String, u64)> },
     /// libmpv was fetched (update::install_mpv): the window makes the video player now.
     VideoReady,
+    /// A search to start on one site (similar posts).
+    Search { text: String, site: Site },
+}
+
+/// Beta: e621's posts like this one (`/posts/<id>/similar/…`), as a search of their ids. By other artists first
+/// (that one gives nothing on e621.net yet, 29.11.2026), then by the same artist.
+pub fn similar(engine: &Engine, tx: Sender<Msg>, id: u64) {
+    if engine.store.flag("offlineMode") {
+        let _ = tx.send(Msg::Notice("Offline mode is on.".into()));
+        return;
+    }
+    let engine = engine.clone();
+    engine.rt.clone().spawn(async move {
+        let mut ids: Vec<u64> = Vec::new();
+        for mode in ["tags", "artist"] {
+            match super::downloads::e621_json(&engine, &format!("/posts/{id}/similar/{mode}.json?limit=20")).await {
+                Ok(answer) => ids.extend(answer["results"].as_array().into_iter().flatten().filter_map(|r| r["post_id"].as_u64()).filter(|i| !ids.contains(i)).collect::<Vec<_>>()),
+                Err(e) => {
+                    let _ = tx.send(Msg::Notice(e));
+                }
+            }
+        }
+        let _ = tx.send(if ids.is_empty() {
+            Msg::Notice("e621 found nothing like this post.".into())
+        } else {
+            Msg::Search { text: format!("id:{}", ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",")), site: Site::E621 }
+        });
+        engine.wake();
+    });
 }
 
 /// Asks the sites for tags starting with `word`: together, the most used first. A site that fails is just left out.

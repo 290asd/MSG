@@ -27,6 +27,8 @@ const AHEAD: usize = 12;
 const BEHIND: usize = 3;
 /// How many pictures that can't be loaded are passed over in a row before the slideshow stops on one.
 const SKIP_RUN: u32 = 20;
+/// The drawer's "Similar posts" link (beta), which asks e621 first instead of searching.
+const SIMILAR: &str = "msg:similar";
 /// How long a removal from the favorites waits for the second press.
 const UNFAVE_WAIT: Duration = Duration::from_secs(4);
 /// How long (seconds) the player stays after the pointer stops.
@@ -302,6 +304,7 @@ pub enum Tab {
     Favorites,
     Storage,
     Hotkeys,
+    Beta,
     About,
 }
 
@@ -1040,6 +1043,7 @@ impl App {
                     }
                 }
                 Msg::Notice(text) => self.notice(text),
+                Msg::Search { text, site } => self.start_search_on(&text, Some(site)),
                 Msg::Cover { key, slide } => {
                     self.covers.insert(key, *slide);
                 }
@@ -2155,6 +2159,9 @@ impl App {
             let label = if slide.parent.is_some() { "Parent and siblings" } else { "Children" };
             links.push((icon::MOSAIC, label.into(), search, true));
         }
+        if self.flag("betaSimilar") && slide.site_id == "E621" {
+            links.push((icon::MOSAIC, "Similar posts".into(), SIMILAR.into(), true));
+        }
         for url in &slide.sources {
             let host = super::net::web_url(url).and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string()));
             links.push((icon::SITES, host.unwrap_or_else(|| url.clone()), url.clone(), false));
@@ -2195,6 +2202,7 @@ impl App {
             self.toggle_tag_search(&tag);
         }
         match link {
+            Some((search, true)) if search == SIMILAR => session::similar(&self.engine, self.tx.clone(), slide.id.as_u64().unwrap_or_default()),
             Some((search, true)) => self.start_search_on(&search, Site::from_id(&slide.site_id)),
             Some((url, false)) if super::net::web_url(&url).is_some() => {
                 let _ = open::that(&url);
@@ -2766,6 +2774,12 @@ impl App {
                     self.apply_theme(ctx);
                 }
                 _ if action == "drawer" => self.drawer_forced = !self.drawer_forced,
+                // The drawer's "Similar posts" link (beta).
+                _ if action == "similar" => {
+                    if let Some(id) = self.current().and_then(|s| s.id.as_u64()) {
+                        session::similar(&self.engine, self.tx.clone(), id);
+                    }
+                }
                 _ if action == "next" => self.move_by(1),
                 _ if action == "prev" => self.move_by(-1),
                 _ if action == "quit" => std::process::exit(0),

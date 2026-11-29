@@ -17,7 +17,11 @@ const POOL_GAP: f32 = 14.0;
 const THUMB_GAP: f32 = 6.0;
 const TILE_RADIUS: u8 = 8;
 
-const TABS: [(Tab, char, &str); 10] = [
+/// Settings › Beta: what is being tried out (CLAUDE.md, "Tiekartta ja beta"). Each one is off until turned on, and
+/// they are grouped like the settings, in the settings' order: (group, key, label).
+const BETA: &[(&str, &str, &str)] = &[("Search", "betaSimilar", "Similar posts in a post's links (e621)")];
+
+const TABS: [(Tab, char, &str); 11] = [
     (Tab::Appearance, icon::PALETTE, "Appearance"),
     (Tab::Home, icon::HOME, "Home"),
     (Tab::Search, icon::SEARCH, "Search"),
@@ -27,6 +31,7 @@ const TABS: [(Tab, char, &str); 10] = [
     (Tab::Favorites, icon::HEART, "Favorites"),
     (Tab::Storage, icon::DOWNLOAD, "Downloads & storage"),
     (Tab::Hotkeys, icon::KEYBOARD, "Hotkeys"),
+    (Tab::Beta, icon::BETA, "Beta"),
     (Tab::About, icon::INFO, "About"),
 ];
 
@@ -298,6 +303,7 @@ impl App {
                             Tab::Favorites => self.tab_favorites(ui),
                             Tab::Storage => self.tab_storage(ui),
                             Tab::Hotkeys => self.tab_hotkeys(ui, &ctx),
+                            Tab::Beta => self.tab_beta(ui),
                             Tab::About => self.tab_about(ui),
                         }
                         ui.add_space(theme::S6);
@@ -727,6 +733,20 @@ impl App {
             self.set("quickSearches", Value::Array(quick));
         }
         theme::note(ui, "A key selects the sites and searches for the tags (or for what is in the box when the tags are empty).");
+    }
+
+    fn tab_beta(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Beta");
+        theme::note(ui, "Features being tried out. Each one is off until you turn it on, and any of them may change or go away before a release.");
+        let mut groups: Vec<&str> = BETA.iter().map(|b| b.0).collect();
+        groups.dedup();
+        for group in groups {
+            theme::group(ui, group, |ui| {
+                for (_, key, label) in BETA.iter().filter(|b| b.0 == group) {
+                    self.check(ui, key, label);
+                }
+            });
+        }
     }
 
     fn tab_about(&mut self, ui: &mut egui::Ui) {
