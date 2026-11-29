@@ -43,6 +43,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Slideshow", "betaFileActions", "Copy the post's link and show the file in its folder, from hotkeys or the side panel"),
     ("Sites & accounts", "betaPhilomena", "Furbooru, Manebooru and Ponybooru among the sites (Philomena sites like Derpibooru)"),
     ("Sites & accounts", "betaE926", "e621 as e926: its safe-only twin, with the same accounts and favorites"),
+    ("Favorites", "betaDeleted", "Favorites deleted on e621: checked from Settings › Favorites, marked, and shown alone from the site menu"),
     ("Favorites", "betaCollections", "Collections: named lists of your favorites, from the side panel and the favorites' menu"),
     ("Favorites", "betaStats", "Your favorites in numbers (Settings › Favorites): the months and the commonest artists, characters, species and tags"),
     ("Favorites", "betaPoolPages", "New pages in saved pools: +3 on the pool's cover, until it is opened"),
@@ -733,6 +734,20 @@ impl App {
                 }
             });
         });
+        // Beta (86).
+        if self.flag("betaDeleted") {
+            let ids: Vec<String> = self.fav.items.iter().filter(|s| s.site_id == "E621").map(|s| super::slide::id_text(&s.id)).collect();
+            let deleted = self.fav.items.iter().filter(|s| s.deleted).count();
+            let busy = !self.progress.is_empty();
+            theme::group(ui, "Deleted on the site", |ui| {
+                theme::row(ui, format!("{deleted} of the favorites are marked deleted"), |ui| {
+                    if ui.add_enabled_ui(!busy && !ids.is_empty(), |ui| theme::button(ui, "Check e621")).inner.clicked() {
+                        super::favorites::check_deleted(&self.engine, self.tx.clone(), ids);
+                    }
+                });
+            });
+            theme::note(ui, "Asks e621 which of your e621 favorites it has deleted since (100 a request, about half a minute for 3000). They stay favorites, marked in the favorites, and the site menu there shows them alone; an offline copy shows if there is one.");
+        }
         if self.flag("betaCollections") {
             self.collections_group(ui);
         }
@@ -1363,6 +1378,7 @@ impl App {
             }
             let (mut hovered_post, mut hover_motion) = (None, None);
             let blur = self.flag("betaBlurExplicit");
+            let show_deleted = self.flag("betaDeleted");
             // Beta (55): looked at already, dimmed (not on the history or the favorites, where all of them are).
             let dim_seen = self.flag("betaSeen") && !favorites && self.search.as_ref().is_none_or(|s| s.text != super::app::HISTORY);
             for (n, cell) in cells.iter().enumerate().filter(|(_, c)| c.intersects(viewport)) {
@@ -1372,6 +1388,7 @@ impl App {
                 let slide = &self.list()[n];
                 let (video, url, faved) = (slide.media_type == MediaType::Video, url_of(slide), self.fav.contains(slide));
                 let (gif, veiled) = (slide.media_type == MediaType::Gif, blur && slide.explicit);
+                let gone = slide.deleted && show_deleted;
                 // A gif or video under the pointer moves in its tile (after a moment, so a pass over the mosaic loads nothing).
                 let motion = (hovered && (video || gif)).then(|| super::downloads::display_url(&self.copies, &slide.file_url));
                 let artist = if hovered { artist_of(slide) } else { None };
@@ -1415,6 +1432,11 @@ impl App {
                         let look = super::glass::Look { radius: TILE_RADIUS as f32, tint: egui::Color32::TRANSPARENT, passes: 6 };
                         ui.painter().add(super::glass::frost(&ctx, tile, look, k));
                     }
+                }
+                // Beta (86): deleted on its site since it was faved.
+                if gone {
+                    let mark = egui::Rect::from_min_size(egui::pos2(tile.left() + 6.0, tile.top() + 6.0), Vec2::new(58.0, 20.0));
+                    theme::badge(ui, mark, "deleted".into(), theme::medium(11.0), egui::Color32::from_rgb(0xff, 0x8a, 0x80));
                 }
                 if dim_seen && !hovered && self.viewed.has_seen(&super::app::post_key(&self.list()[n])) {
                     ui.painter().rect_filled(tile, TILE_RADIUS, t.base.gamma_multiply(0.55));

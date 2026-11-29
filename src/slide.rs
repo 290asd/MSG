@@ -42,6 +42,9 @@ pub struct Slide {
     /// Rated explicit by its site (the mosaic's blur, beta). Saved only when it is.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub explicit: bool,
+    /// A favorite deleted on its site since (beta 86, e621). Saved only when it is.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

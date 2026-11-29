@@ -386,6 +386,8 @@ pub struct App {
     /// Beta (82): the collection the favorites are shown of, and the name being written for a new one.
     pub fav_collection: Option<String>,
     pub collection_box: String,
+    /// Beta (86): only the favorites deleted on their site are shown.
+    pub fav_deleted_only: bool,
     /// Counts the times the favorites list was made anew: its mosaic then starts from the top.
     pub fav_view: u64,
     /// Beta (26): how many periods before the last one Hottest shows (0 = the last day, week …).
@@ -524,6 +526,7 @@ impl App {
             noted: None,
             fav_collection: None,
             collection_box: String::new(),
+            fav_deleted_only: false,
             fav_view: 0,
             hot_back: 0,
             cur: [0, 0],
@@ -768,10 +771,13 @@ impl App {
 
     pub fn rebuild_favorites(&mut self) {
         let offline = self.flag("offlineMode");
-        // Beta (82): only the collection's posts, when one is chosen.
+        // Beta (82): only the collection's posts, when one is chosen; (86) only the deleted ones, when asked.
         let only: Option<HashSet<String>> = self.fav_collection.as_ref().and_then(|name| self.collections().into_iter().find(|c| &c.0 == name)).map(|c| c.1.into_iter().collect());
+        let deleted_only = self.fav_deleted_only;
         let copies = &self.copies;
-        self.fav.rebuild(&|s| (!offline || downloads::display_url(copies, &s.file_url) != s.file_url) && only.as_ref().is_none_or(|set| set.contains(&post_key(s))));
+        self.fav.rebuild(&|s| {
+            (!offline || downloads::display_url(copies, &s.file_url) != s.file_url) && only.as_ref().is_none_or(|set| set.contains(&post_key(s))) && (!deleted_only || s.deleted)
+        });
     }
 
     /// Beta (82): the collections, named lists of favorites: (name, its posts as site/id).
@@ -1311,6 +1317,11 @@ impl App {
                 Msg::PoolCounts(counts) => self.pool_counts.extend(counts),
                 Msg::Notes { key, notes } => {
                     self.notes.insert(key, notes);
+                }
+                Msg::Deleted { checked, deleted } => {
+                    let count = self.fav.set_deleted(&checked, &deleted);
+                    self.fav.save(&self.store);
+                    self.notice(format!("{count} of your e621 favorites are deleted on e621."));
                 }
                 Msg::Follow { names, unknown, error } => {
                     let added = self.follow_all(&names);
@@ -2349,18 +2360,31 @@ impl App {
         ui.label(RichText::new(format!("{} shown", self.fav.view.len())).small().weak());
         let counts = self.fav.site_counts();
         let selected = self.fav.site.clone();
-        let label = selected.as_ref().and_then(|s| Site::from_id(s)).map(|s| s.name().to_string()).unwrap_or_else(|| format!("All sites ({})", self.fav.items.len()));
+        let deleted = if self.flag("betaDeleted") { self.fav.items.iter().filter(|s| s.deleted).count() } else { 0 };
+        let label = match selected.as_ref().and_then(|s| Site::from_id(s)) {
+            _ if self.fav_deleted_only => "Deleted on the site".to_string(),
+            Some(site) => site.name().to_string(),
+            None => format!("All sites ({})", self.fav.items.len()),
+        };
         let shine = egui::ComboBox::from_id_salt("favsite").selected_text(label).show_ui(ui, |ui| {
-            if ui.selectable_label(selected.is_none(), format!("All sites ({})", self.fav.items.len())).clicked() {
+            if ui.selectable_label(selected.is_none() && !self.fav_deleted_only, format!("All sites ({})", self.fav.items.len())).clicked() {
                 self.fav.site = None;
+                self.fav_deleted_only = false;
                 self.apply_favorite_filter();
             }
             for (id, n) in counts {
                 let name = Site::from_id(&id).map(|s| s.name().to_string()).unwrap_or_else(|| id.clone());
-                if ui.selectable_label(selected.as_deref() == Some(id.as_str()), format!("{name} ({n})")).clicked() {
+                if ui.selectable_label(selected.as_deref() == Some(id.as_str()) && !self.fav_deleted_only, format!("{name} ({n})")).clicked() {
                     self.fav.site = Some(id);
+                    self.fav_deleted_only = false;
                     self.apply_favorite_filter();
                 }
+            }
+            // Beta (86): those deleted on their site since.
+            if deleted > 0 && ui.selectable_label(self.fav_deleted_only, format!("Deleted on the site ({deleted})")).clicked() {
+                self.fav.site = None;
+                self.fav_deleted_only = true;
+                self.apply_favorite_filter();
             }
         });
         theme::shine(ui, &shine.response);
@@ -3475,6 +3499,11 @@ impl App {
             match action.split_once('=') {
                 Some(("shot", name)) => ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(name.to_string()))),
                 Some(("tab", name)) => self.open_tab(name),
+                // Beta (86): Settings › Favorites › Check e621.
+                _ if action == "checkDeleted" => {
+                    let ids = self.fav.items.iter().filter(|s| s.site_id == "E621").map(|s| super::slide::id_text(&s.id)).collect();
+                    favorites::check_deleted(&self.engine, self.tx.clone(), ids);
+                }
                 // Beta (82): the slide on the screen into a collection (made if new), or the favorites of one.
                 Some(("collect", name)) => {
                     if let Some(slide) = self.current() {

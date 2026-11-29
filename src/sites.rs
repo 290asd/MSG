@@ -651,6 +651,7 @@ fn e621(c: &Config, post: &Value) -> Option<Slide> {
         has_children: post["relationships"]["has_children"].as_bool().unwrap_or(false)
             || post["relationships"]["children"].as_array().is_some_and(|c| !c.is_empty()),
         sources: web_sources(post.get("sources").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)),
+        deleted: post["flags"]["deleted"] == true,
     })
 }
 

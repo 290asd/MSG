@@ -101,6 +101,8 @@ pub enum Msg {
     PoolCounts(HashMap<u64, usize>),
     /// A post's notes (beta 43).
     Notes { key: (String, String), notes: Vec<Note> },
+    /// The e621 favorites checked (post ids) and those of them deleted on e621 (beta 86).
+    Deleted { checked: Vec<String>, deleted: HashSet<String> },
     /// A pasted list checked on e621: the names to follow (renamed ones by their new name), those e621 doesn't
     /// know, and why it couldn't be asked.
     Follow { names: Vec<String>, unknown: Vec<String>, error: Option<String> },

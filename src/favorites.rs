@@ -107,6 +107,18 @@ impl Favorites {
         set_tag_groups(&mut self.items, found)
     }
 
+    /// Beta (86): the e621 favorites `checked`, marked deleted or not as e621 told. Returns how many are deleted.
+    pub fn set_deleted(&mut self, checked: &[String], deleted: &HashSet<String>) -> usize {
+        let checked: HashSet<&str> = checked.iter().map(String::as_str).collect();
+        for item in self.items.iter_mut().chain(self.view.iter_mut()).filter(|s| s.site_id == "E621") {
+            let id = super::slide::id_text(&item.id);
+            if checked.contains(id.as_str()) {
+                item.deleted = deleted.contains(&id);
+            }
+        }
+        self.items.iter().filter(|s| s.deleted).count()
+    }
+
     /// (site id, how many) for the site menu.
     pub fn site_counts(&self) -> Vec<(String, usize)> {
         let mut counts: Vec<(String, usize)> = vec![];
@@ -332,6 +344,32 @@ pub fn import(engine: &Engine, tx: Sender<Msg>) {
             let _ = tx.send(Msg::Imported { site: site.name().into(), slides: all });
             engine.wake();
         }
+        let _ = tx.send(Msg::Progress(String::new()));
+        engine.wake();
+    });
+}
+
+/// Beta (86): which of these e621 favorites (post ids) are deleted on e621 now: `id:… status:deleted`, 100 a request,
+/// read-only. Answers with Msg::Deleted, telling the progress meanwhile.
+pub fn check_deleted(engine: &Engine, tx: Sender<Msg>, ids: Vec<String>) {
+    let _ = tx.send(Msg::Progress("Checking the favorites on e621…".into()));
+    let engine = engine.clone();
+    engine.rt.clone().spawn(async move {
+        let mut deleted = HashSet::new();
+        for (n, chunk) in ids.chunks(100).enumerate() {
+            let _ = tx.send(Msg::Progress(format!("Checking the favorites on e621… {} / {}", (n * 100).min(ids.len()), ids.len())));
+            engine.wake();
+            match super::downloads::e621_json(&engine, &format!("/posts.json?limit=100&tags=id:{}+status:deleted", chunk.join(","))).await {
+                // e621_json gives /posts.json in the old shape, {"posts": […]}.
+                Ok(answer) => deleted.extend(answer["posts"].as_array().into_iter().flatten().filter_map(|p| p["id"].as_u64()).map(|id| id.to_string())),
+                Err(e) => {
+                    let _ = tx.send(Msg::Notice(format!("Checking the favorites stopped: {e}")));
+                    let _ = tx.send(Msg::Progress(String::new()));
+                    return engine.wake();
+                }
+            }
+        }
+        let _ = tx.send(Msg::Deleted { checked: ids, deleted });
         let _ = tx.send(Msg::Progress(String::new()));
         engine.wake();
     });
