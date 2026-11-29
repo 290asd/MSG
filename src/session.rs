@@ -41,6 +41,7 @@ pub fn config(store: &Store) -> Config {
         safe: flag("includeSafe"),
         blacklist,
         blacklist_rules,
+        hot_rank: flag("algoHotRank"),
         derpibooru_key: text("derpibooruApiKey"),
         tantabus_key: text("tantabusApiKey"),
         gelbooru_user: text("gelbUserId"),
@@ -407,7 +408,8 @@ impl Search {
             .collect();
         // A pool keeps its own order.
         if sites::pool_id(&self.text).is_none() {
-            sort_slides(&mut fresh, sort_method(&self.text));
+            let sort = if self.cfg.hot_rank && self.text.contains("hot:") { Sort::Hot } else { sort_method(&self.text) };
+            sort_slides(&mut fresh, sort);
         }
         if !batch.owners.is_empty() {
             fresh = spread(fresh, &batch.owners);
@@ -469,6 +471,15 @@ pub enum Sort {
     OldestFirst,
     ScoreDesc,
     ScoreAsc,
+    /// Algorithms (27): Hottest by e621's hot reckoning.
+    Hot,
+}
+
+/// Algorithms (27): e621's hot reckoning (its post.rb, compute_hotness): the score's tens, and five days of age
+/// weigh as much as one of them.
+pub fn hotness(slide: &Slide) -> f64 {
+    let score = slide.score as f64;
+    score.signum() * score.abs().max(1.0).log10() + slide.timestamp() as f64 / 432_000.0
 }
 
 pub fn sort_method(text: &str) -> Sort {
@@ -492,6 +503,7 @@ pub fn sort_slides(slides: &mut [Slide], sort: Sort) {
         Sort::OldestFirst => slides.sort_by_cached_key(|s| s.timestamp()),
         Sort::ScoreDesc => slides.sort_by_key(|s| std::cmp::Reverse(s.score)),
         Sort::ScoreAsc => slides.sort_by_key(|s| s.score),
+        Sort::Hot => slides.sort_by(|a, b| hotness(b).total_cmp(&hotness(a))),
     }
 }
 
@@ -777,6 +789,10 @@ mod tests {
         assert_eq!(list.iter().map(|s| s.md5.as_str()).collect::<String>(), "bca");
         sort_slides(&mut list, Sort::ScoreAsc);
         assert_eq!(list.iter().map(|s| s.md5.as_str()).collect::<String>(), "acb");
+        // Hot: five days younger weighs as much as ten times the score.
+        let mut hot = vec![slide("old", "2024-03-01T00:00:00Z", 1000), slide("new", "2024-03-06T00:00:00Z", 101), slide("newer", "2024-03-06T00:00:00Z", 99)];
+        sort_slides(&mut hot, Sort::Hot);
+        assert_eq!(hot.iter().map(|s| s.md5.as_str()).collect::<Vec<_>>(), ["new", "old", "newer"]);
     }
 
     #[test]
