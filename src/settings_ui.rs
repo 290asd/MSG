@@ -748,6 +748,12 @@ impl App {
     fn tab_beta(&mut self, ui: &mut egui::Ui) {
         ui.heading("Beta");
         theme::note(ui, "Features being tried out. Each one is off until you turn it on, and any of them may change or go away before a release.");
+        theme::group(ui, "Updates", |ui| {
+            self.check(ui, "betaUpdates", "Install betas too: MSG updates itself to the newest beta or release");
+        });
+        if self.flag("betaUpdates") && !self.flag("autoUpdate") {
+            theme::note(ui, "Updates are off (Settings › About), so nothing is installed.");
+        }
         let mut groups: Vec<&str> = BETA.iter().map(|b| b.0).collect();
         groups.dedup();
         for group in groups {

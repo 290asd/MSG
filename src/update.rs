@@ -33,10 +33,33 @@ pub fn clean_up() {
     }
 }
 
-/// Whether the release `tag` (v1.2.3) is newer than `current` (1.2.3). A tag of another form never is.
-fn newer(tag: &str, current: &str) -> bool {
-    let parse = |v: &str| v.trim_start_matches('v').split('.').map(|n| n.parse::<u64>().ok()).collect::<Option<Vec<_>>>();
-    matches!((parse(tag), parse(current)), (Some(a), Some(b)) if a > b)
+/// A part of a beta's name (2.8.0-beta.2: "beta", 2): numbers come before words, as in semver.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    Number(u64),
+    Word(String),
+}
+
+/// A version (v1.2.3 or 1.2.3-beta.4) in semver's order: a beta comes before its release.
+fn version(v: &str) -> Option<([u64; 3], bool, Vec<Part>)> {
+    let (core, beta) = match v.trim_start_matches('v').split_once('-') {
+        Some((core, beta)) => (core, Some(beta)),
+        None => (v.trim_start_matches('v'), None),
+    };
+    let core: Vec<u64> = core.split('.').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+    let parts = beta.map(|b| b.split('.').map(|p| p.parse().map_or_else(|_| Part::Word(p.into()), Part::Number)).collect()).unwrap_or_default();
+    Some((core.try_into().ok()?, beta.is_none(), parts))
+}
+
+/// Whether the release `tag` (v1.2.3) is newer than `current` (1.2.3). A beta tag (v1.2.3-beta.1) only with
+/// `betas`, and a tag of another form never.
+fn newer(tag: &str, current: &str, betas: bool) -> bool {
+    matches!((version(tag), version(current)), (Some(a), Some(b)) if (betas || a.1) && a > b)
+}
+
+/// The newest of the releases (not drafts), betas too.
+fn newest(releases: &[Value]) -> Option<&Value> {
+    releases.iter().filter(|r| r["draft"] != true).filter_map(|r| Some((version(r["tag_name"].as_str()?)?, r))).max_by(|a, b| a.0.cmp(&b.0)).map(|(_, r)| r)
 }
 
 /// In the background; tells only when a new version was installed or the install failed.
@@ -56,24 +79,32 @@ pub fn install_latest(engine: &Engine, tx: Sender<Msg>) {
     });
 }
 
-/// The newest release's address and where its files are; MSG_RELEASES points a test at a server of its own.
-fn releases() -> (String, String) {
+/// The newest release's address, the last releases' (betas too) and where their files are; MSG_RELEASES points a
+/// test at a server of its own.
+fn releases() -> (String, String, String) {
     match std::env::var("MSG_RELEASES") {
-        Ok(base) => (format!("{base}/latest"), format!("{base}/")),
-        Err(_) => (format!("https://api.github.com/repos/{REPO}/releases/latest"), format!("https://github.com/{REPO}/releases/download/")),
+        Ok(base) => (format!("{base}/latest"), format!("{base}/releases"), format!("{base}/")),
+        Err(_) => (
+            format!("https://api.github.com/repos/{REPO}/releases/latest"),
+            format!("https://api.github.com/repos/{REPO}/releases?per_page=20"),
+            format!("https://github.com/{REPO}/releases/download/"),
+        ),
     }
 }
 
-/// The newest release, if GitHub answers (no answer is no error: the next start asks again).
-async fn latest(engine: &Engine) -> Option<Value> {
-    let text = net::get_text(&engine.client, &engine.store, &releases().0).await.ok()?;
-    serde_json::from_str(&text).ok()
+/// The newest release, if GitHub answers (no answer is no error: the next start asks again); with `betas` the
+/// newest of the last releases, betas too (Settings › Beta, `betaUpdates`).
+async fn latest(engine: &Engine, betas: bool) -> Option<Value> {
+    let (one, all, _) = releases();
+    let text = net::get_text(&engine.client, &engine.store, if betas { &all } else { &one }).await.ok()?;
+    let answer: Value = serde_json::from_str(&text).ok()?;
+    if betas { newest(answer.as_array()?).cloned() } else { Some(answer) }
 }
 
 /// A file of the release, checked against the .sha256 beside it. Nothing when the release doesn't have both
 /// (a release gets its files a moment after it is made).
 async fn fetch(engine: &Engine, release: &Value, name: &str, max: u64) -> Result<Option<Vec<u8>>, String> {
-    let download = releases().1;
+    let download = releases().2;
     let url = |name: &str| {
         let found = release["assets"].as_array()?.iter().find(|a| a["name"] == name)?;
         found["browser_download_url"].as_str().filter(|url| url.starts_with(&download)).map(String::from)
@@ -89,9 +120,10 @@ async fn fetch(engine: &Engine, release: &Value, name: &str, max: u64) -> Result
 
 /// The new version, once it is in place. Nothing when there is nothing newer, or no answer.
 async fn update(engine: &Engine, exe: PathBuf, current: &str) -> Result<Option<String>, String> {
-    let Some(release) = latest(engine).await else { return Ok(None) };
+    let betas = engine.store.flag("betaUpdates");
+    let Some(release) = latest(engine, betas).await else { return Ok(None) };
     let tag = release["tag_name"].as_str().unwrap_or("");
-    if !newer(tag, current) {
+    if !newer(tag, current, betas) {
         return Ok(None);
     }
     let Some(bytes) = fetch(engine, &release, ASSET, 200 << 20).await? else { return Ok(None) };
@@ -108,7 +140,7 @@ async fn update(engine: &Engine, exe: PathBuf, current: &str) -> Result<Option<S
 pub fn install_mpv(engine: &Engine, tx: Sender<Msg>) {
     let engine = engine.clone();
     engine.rt.clone().spawn(async move {
-        let Some(release) = latest(&engine).await else { return };
+        let Some(release) = latest(&engine, false).await else { return };
         let message = match fetch(&engine, &release, "libmpv-2.dll", 400 << 20).await {
             Ok(Some(bytes)) => match tokio::task::spawn_blocking(move || write_file(&super::video::fetched_library(), &bytes)).await {
                 Ok(Ok(())) => Msg::VideoReady,
@@ -149,11 +181,26 @@ fn hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::{newer, newest};
+
     #[test]
     fn only_a_newer_release_is_taken() {
-        assert!(super::newer("v2.6.5", "2.6.4") && super::newer("v2.10.0", "2.9.9") && super::newer("v3.0.0", "2.6.4"));
-        for tag in ["v2.6.4", "v2.6.3", "v2.7.0-beta", ""] {
-            assert!(!super::newer(tag, "2.6.4"), "{tag}");
+        assert!(newer("v2.6.5", "2.6.4", false) && newer("v2.10.0", "2.9.9", false) && newer("v3.0.0", "2.6.4", false));
+        for tag in ["v2.6.4", "v2.6.3", "v2.7.0-beta", "v2.6", ""] {
+            assert!(!newer(tag, "2.6.4", false), "{tag}");
         }
+        // A beta only when betas are wanted, in semver's order; a beta never goes back to an older release.
+        assert!(newer("v2.8.0-beta.2", "2.8.0-beta.1", true) && newer("v2.8.0-beta.10", "2.8.0-beta.9", true));
+        assert!(newer("v2.8.0", "2.8.0-beta.3", false) && newer("v2.8.0-beta.1", "2.7.0", true));
+        assert!(!newer("v2.8.0-beta.2", "2.8.0-beta.1", false) && !newer("v2.7.0", "2.8.0-beta.1", false) && !newer("v2.8.0-beta.1", "2.8.0", true));
+    }
+
+    #[test]
+    fn the_newest_of_the_releases() {
+        let list: serde_json::Value = serde_json::json!([
+            {"tag_name": "v2.7.0"}, {"tag_name": "v2.8.0-beta.2"}, {"tag_name": "v2.8.0-beta.10"},
+            {"tag_name": "v2.9.0", "draft": true}, {"tag_name": "nightly"}
+        ]);
+        assert_eq!(newest(list.as_array().unwrap()).unwrap()["tag_name"], "v2.8.0-beta.10");
     }
 }
