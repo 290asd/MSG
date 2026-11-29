@@ -26,6 +26,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Home", "betaHotDays", "Hottest of earlier days, weeks …: ◀ and ▶ by the Hottest switch"),
     ("Home", "betaFollowTools", "Following: find, sort A–Z, and pause a followed search (kept on the list, but not read)"),
     ("Home", "betaThrowback", "Throwback: the front page mosaic starts with favorites posted on this day in earlier years, or one old favorite"),
+    ("Search", "betaSeen", "Seen posts and a history: what was looked at in the slideshow is dimmed in mosaics, and History in the side bar"),
     ("Search", "betaPrivate", "Private: no search history and nothing kept in the disk cache while this is on"),
     ("Search", "betaSimilar", "Similar posts in a post's links (e621)"),
     ("Filtering", "betaBlurExplicit", "Blur explicit posts in mosaics until the pointer is over them"),
@@ -926,6 +927,16 @@ impl App {
             "betaTransitions" if on => pick(self, ui, "Transition", "transition", &super::app::TRANSITIONS, 6),
             "betaKenBurns" if on => pick(self, ui, "Movement", "kenBurns", &super::app::KEN_BURNS, 3),
             "betaFitModes" if on => pick(self, ui, "Fit", "fitMode", &super::app::FIT_MODES, 0),
+            // Beta (55, 56).
+            "betaSeen" if on => {
+                self.check(ui, "hideSeen", "Leave out what has been looked at already (searches and the front page)");
+                theme::row(ui, "What has been looked at (on this computer only, not in backups)", |ui| {
+                    if theme::button(ui, "Forget").clicked() {
+                        self.viewed.clear();
+                        self.viewed.save();
+                    }
+                });
+            }
             // Beta (87): in the download folder's "downloads".
             "betaNameTemplate" if on => {
                 let mut text = self.text("downloadTemplate");
@@ -1352,6 +1363,8 @@ impl App {
             }
             let (mut hovered_post, mut hover_motion) = (None, None);
             let blur = self.flag("betaBlurExplicit");
+            // Beta (55): looked at already, dimmed (not on the history or the favorites, where all of them are).
+            let dim_seen = self.flag("betaSeen") && !favorites && self.search.as_ref().is_none_or(|s| s.text != super::app::HISTORY);
             for (n, cell) in cells.iter().enumerate().filter(|(_, c)| c.intersects(viewport)) {
                 let tile = cell.translate(origin);
                 // What the tile needs of its post, without a copy of the post on every frame.
@@ -1402,6 +1415,9 @@ impl App {
                         let look = super::glass::Look { radius: TILE_RADIUS as f32, tint: egui::Color32::TRANSPARENT, passes: 6 };
                         ui.painter().add(super::glass::frost(&ctx, tile, look, k));
                     }
+                }
+                if dim_seen && !hovered && self.viewed.has_seen(&super::app::post_key(&self.list()[n])) {
+                    ui.painter().rect_filled(tile, TILE_RADIUS, t.base.gamma_multiply(0.55));
                 }
                 if !favorites && faved {
                     ui.painter().rect_stroke(tile, TILE_RADIUS, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);

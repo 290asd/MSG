@@ -49,6 +49,8 @@ const HOME_KEEP: Duration = Duration::from_secs(600);
 const HOT_QUERY: &str = "order:score hot:";
 /// The front page's forms in the order of the switch and the setting.
 pub const FRONT_PAGES: [&str; 3] = ["reading", "hot", "search"];
+/// Beta (56): the history's search: the posts looked at last, a list of its own.
+pub const HISTORY: &str = "msg:history";
 /// How long typing has to pause before the sites are asked for tags.
 const SUGGEST_WAIT: Duration = Duration::from_millis(180);
 /// The player's address for a mosaic tile's muted preview (see `sync_video`).
@@ -376,6 +378,11 @@ pub struct App {
     pub mode: Mode,
     pub fav: Favorites,
     pub fav_filter_box: String,
+    /// Beta (55, 56): what has been looked at in the slideshow, when it was last changed (it is written now and then),
+    /// and the slide noted last.
+    pub viewed: super::viewed::Viewed,
+    viewed_changed: Option<Instant>,
+    noted: Option<(String, String)>,
     /// Beta (82): the collection the favorites are shown of, and the name being written for a new one.
     pub fav_collection: Option<String>,
     pub collection_box: String,
@@ -512,6 +519,9 @@ impl App {
             query: String::new(),
             mode: Mode::Slideshow,
             fav_filter_box: String::new(),
+            viewed: super::viewed::Viewed::load(),
+            viewed_changed: None,
+            noted: None,
             fav_collection: None,
             collection_box: String::new(),
             fav_view: 0,
@@ -1086,7 +1096,31 @@ impl App {
 
     /// No setting the search reads has changed since it started: what it has loaded can be shown as it is.
     fn search_current(&self) -> bool {
-        self.search.as_ref().is_some_and(|s| s.same_as(&self.search_now(s)))
+        // The history is a list of its own, not read again (beta 56).
+        self.search.as_ref().is_some_and(|s| s.text == HISTORY || s.same_as(&self.search_now(s)))
+    }
+
+    /// Beta (56): the posts looked at last, newest first, as a list of its own.
+    pub fn open_history(&mut self) {
+        self.mode = Mode::Slideshow;
+        self.show_pools = false;
+        self.show_settings = false;
+        self.show_mosaic = true;
+        self.generation += 1;
+        self.close_search_list();
+        self.query.clear();
+        self.set_aside_search();
+        let mut search = Search::new(self.generation, HISTORY, vec![], &self.store);
+        search.slides = self.viewed.history();
+        self.search = Some(search);
+        self.reading_list = false;
+        self.cur[Mode::Slideshow as usize] = 0;
+        self.shown_at = None;
+    }
+
+    /// Beta (56): the history is the page on top.
+    pub fn on_history(&self) -> bool {
+        self.on_mosaic() && self.mode == Mode::Slideshow && self.search.as_ref().is_some_and(|s| s.text == HISTORY)
     }
 
     /// After the settings page: the search starts again only if a setting it reads was changed there.
@@ -1238,7 +1272,11 @@ impl App {
                         self.suggest.picked = None;
                     }
                 }
-                Msg::Batch(batch) => {
+                Msg::Batch(mut batch) => {
+                    // Beta (55): what has been looked at already stays out, if so chosen.
+                    if self.flag("betaSeen") && self.flag("hideSeen") {
+                        batch.slides.retain(|s| !self.viewed.has_seen(&post_key(s)));
+                    }
                     // A search left while it was loading takes its answer all the same, for Esc. (The one on the screen
                     // comes first: Home can bring back a copy of one that is also waiting for Esc.)
                     let on_screen = self.search.as_ref().is_some_and(|s| s.generation == batch.generation);
@@ -1660,6 +1698,7 @@ impl App {
             "copyLink" if !self.covered() => self.copy_link(ctx),
             "showInFolder" if !self.covered() => self.show_in_folder(),
             "panic" => self.panic(ctx),
+            "openHistory" => self.open_history(),
             "mute" => self.toggle_mute(),
             "fullscreen" => {
                 let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
@@ -1809,6 +1848,18 @@ impl App {
         };
         if settled && self.shown_at.is_none() {
             self.shown_at = Some(Instant::now());
+        }
+        // Beta (55, 56): looked at for a second in the slideshow (not a private session's).
+        if self.flag("betaSeen") && !self.covered() && !self.flag("betaPrivate") && self.noted.as_ref() != Some(&slide.key()) {
+            match self.shown_at.map(|at| at.elapsed()) {
+                Some(shown) if shown >= Duration::from_secs(1) => {
+                    self.noted = Some(slide.key());
+                    self.viewed.add(post_key(&slide), &slide);
+                    self.viewed_changed.get_or_insert_with(Instant::now);
+                }
+                Some(shown) => ctx.request_repaint_after(Duration::from_secs(1) - shown),
+                None => {}
+            }
         }
         // A picture that can't be loaded is passed over after a moment, playing or not, the way the last move went,
         // and the reason is told. A run of them (offline, a site down) stops after SKIP_RUN.
@@ -1977,7 +2028,7 @@ impl App {
                 let cover = self.search.as_ref().and_then(|s| s.slides.first().map(|x| x.preview_file_url.clone())).unwrap_or_default();
                 self.save_pool(pool.0, pool.1, pool.2, cover);
             }
-        } else if let Some(tags) = self.search.as_ref().map(|s| s.text.clone()).filter(|t| !t.is_empty() && !self.reading_list && !t.starts_with(HOT_QUERY)) {
+        } else if let Some(tags) = self.search.as_ref().map(|s| s.text.clone()).filter(|t| !t.is_empty() && !self.reading_list && !t.starts_with(HOT_QUERY) && t != HISTORY) {
             let following = session::following(&self.store).iter().any(|(t, _, _)| *t == tags);
             let word = if self.compact(ui) { "" } else if following { "Following" } else { "Follow" };
             let text = (theme::glyph(if following { icon::FOLLOWING } else { icon::FOLLOW }, 14.0), word);
@@ -2158,9 +2209,15 @@ impl App {
         logo::paint(ui.painter(), logo, logo::angle(&ctx, self.flag("spinLogo"), ui.rect_contains_pointer(card)), t);
         let (settings, pools) = (self.show_settings, self.show_pools && !self.show_settings);
         let favorites = self.mode == Mode::Favorites && !pools && !settings;
-        let items = [(icon::HOME, "Home", "home", self.on_home()), (icon::POOLS, "Pools", "openPools", pools), (icon::HEART, "Favorites", "openFavorites", favorites), (icon::SETTINGS, "Settings", "openSettings", settings)];
+        let mut items = vec![(icon::HOME, "Home", "home", self.on_home()), (icon::POOLS, "Pools", "openPools", pools), (icon::HEART, "Favorites", "openFavorites", favorites)];
+        // Beta (56).
+        if self.flag("betaSeen") {
+            items.push((icon::HISTORY, "History", "openHistory", self.on_history()));
+        }
+        items.push((icon::SETTINGS, "Settings", "openSettings", settings));
+        let last = items.len() - 1;
         let place = |n: usize| {
-            let top = if n == items.len() - 1 { card.bottom() - ITEM - 6.0 } else { card.top() + 48.0 + n as f32 * ITEM };
+            let top = if n == last { card.bottom() - ITEM - 6.0 } else { card.top() + 48.0 + n as f32 * ITEM };
             egui::Rect::from_min_size(egui::pos2(card.left() + 4.0, top), Vec2::new(RAIL_W - 8.0, ITEM))
         };
         // The mark slides from page to page.
@@ -3599,6 +3656,11 @@ impl eframe::App for App {
         if self.flag("betaUiScale") && (ctx.zoom_factor() as f64 - self.number("uiScale")).abs() > 0.001 {
             self.set("uiScale", json!(ctx.zoom_factor()));
         }
+        // Beta (55, 56): what has been looked at is written down now and then, and when MSG closes.
+        if self.viewed_changed.is_some_and(|at| at.elapsed() > Duration::from_secs(20)) {
+            self.viewed_changed = None;
+            self.viewed.save();
+        }
         if self.flag("gestures") {
             self.swipe_back(&ctx);
         }
@@ -3685,6 +3747,9 @@ impl eframe::App for App {
         }
         media::clear_video_files();
         self.store.flush();
+        if self.viewed_changed.is_some() {
+            self.viewed.save();
+        }
     }
 }
 

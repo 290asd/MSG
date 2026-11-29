@@ -22,6 +22,7 @@ mod theme;
 mod tick;
 mod update;
 mod video;
+mod viewed;
 mod store;
 
 /// The window has no console, so a panic would vanish: it is added to crash.txt in the data folder, and
