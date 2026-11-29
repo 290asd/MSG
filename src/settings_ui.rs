@@ -46,6 +46,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Favorites", "betaCleanup", "Clean up favorites: Delete removes the favorite on the screen at once, Ctrl+Z puts it back"),
     ("Downloads & storage", "betaDownloadFaves", "A download becomes a favorite too"),
     ("Downloads & storage", "betaNameTemplate", "Name downloads from a template, like {artist}/{id}.{ext}"),
+    ("Hotkeys", "betaMoreKeys", "More hotkeys: sound off and on (M), and fullscreen (F11) to any key"),
     ("Hotkeys", "betaPanicKey", "Panic key (F12): hides the window at once, stops the slideshow and turns the sound off"),
 ];
 

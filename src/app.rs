@@ -1386,6 +1386,21 @@ impl App {
         self.notice("Shuffled.");
     }
 
+    /// Beta (111): the sound off, or on again as the speaker button does (which also takes away the warning of a
+    /// changed sound output).
+    fn toggle_mute(&mut self) {
+        let muted = !self.flag("videoMuted");
+        self.set("videoMuted", json!(muted));
+        if let Some(player) = &self.video {
+            player.set_volume(self.number("videoVolume"), muted);
+        }
+        if !muted {
+            (self.sound_cut, self.alert) = (false, None);
+        }
+        self.notices.retain(|(t, _)| t != "Sound off." && t != "Sound on.");
+        self.notice(if muted { "Sound off." } else { "Sound on." });
+    }
+
     /// Beta (114): the window out of sight at once, the slideshow stopped and the sound off (the speaker button turns
     /// it on again).
     fn panic(&mut self, ctx: &egui::Context) {
@@ -1575,6 +1590,11 @@ impl App {
             "copyLink" if !self.covered() => self.copy_link(ctx),
             "showInFolder" if !self.covered() => self.show_in_folder(),
             "panic" => self.panic(ctx),
+            "mute" => self.toggle_mute(),
+            "fullscreen" => {
+                let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+            }
             "unfave" if !self.covered() => self.unfave_now(),
             "undoUnfave" if !self.covered() => self.undo_unfave(),
             // Esc: the screen before; with none left, out of fullscreen.
@@ -1608,7 +1628,8 @@ impl App {
             }
             if let egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } = event {
                 match key {
-                    egui::Key::F11 => {
+                    // Beta (111): then the fullscreen action has F11, and it can be moved to another key.
+                    egui::Key::F11 if !self.flag("betaMoreKeys") => {
                         let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
                         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
                     }
