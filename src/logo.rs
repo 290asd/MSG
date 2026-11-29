@@ -46,12 +46,14 @@ pub fn angle(ctx: &egui::Context, spin: bool, moving: bool) -> f32 {
     let (focused, time) = ctx.input(|i| (i.viewport().focused.unwrap_or(true), i.time));
     let id = egui::Id::new("logo angle");
     let (last, mut angle) = ctx.data(|d| d.get_temp::<(f64, f32)>(id)).unwrap_or((time, BEST));
+    // Only a turning caller moves the clock: the rail's still logo, drawn in the same frame as the About page's, would
+    // otherwise leave the page no time to turn by.
     if moving && focused {
         // A long gap (the window was inactive) doesn't jump.
         angle += (time - last).clamp(0.0, 0.1) as f32 * 0.5;
         ctx.request_repaint_after(Duration::from_millis(50));
+        ctx.data_mut(|d| d.insert_temp(id, (time, angle)));
     }
-    ctx.data_mut(|d| d.insert_temp(id, (time, angle)));
     angle
 }
 
