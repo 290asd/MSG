@@ -2098,11 +2098,16 @@ impl App {
         ui.painter().add(glass::frost(&ctx, rect, glass::Look { radius: 0.0, tint: t.ambient, passes: 6 }, 1.0));
     }
 
+    /// The sites to list: those of beta (97) only with its switch on.
+    pub fn sites_shown(&self) -> Vec<Site> {
+        Site::ALL.into_iter().filter(|s| s.beta().is_none_or(|beta| self.flag(beta))).collect()
+    }
+
     fn sites_menu(&mut self, ui: &mut egui::Ui) {
         let compact = self.compact(ui);
         let shine = ui.menu_button((theme::glyph(icon::SITES, 14.0), if compact { "" } else { "Sites" }), |ui| {
             let ticked = session::ticked_sites(&self.store);
-            for site in Site::ALL {
+            for site in self.sites_shown() {
                 let mut on = ticked.contains(&site);
                 if ui.checkbox(&mut on, site.name()).changed() {
                     let map: serde_json::Map<String, Value> = Site::ALL.iter().map(|s| (s.id().to_string(), json!(if *s == site { on } else { ticked.contains(s) }))).collect();

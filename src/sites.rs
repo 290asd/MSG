@@ -19,13 +19,22 @@ pub enum Site {
     Yandere,
     Hydrus,
     Local,
+    // Beta (97): Philomena sites like Derpibooru.
+    Furbooru,
+    Manebooru,
+    Ponybooru,
 }
 
 impl Site {
-    pub const ALL: [Site; 12] = [
-        Site::Danbooru, Site::Derpibooru, Site::E621, Site::Gelbooru, Site::Konachan, Site::Rule34,
-        Site::Safebooru, Site::Tantabus, Site::Xbooru, Site::Yandere, Site::Hydrus, Site::Local,
+    pub const ALL: [Site; 15] = [
+        Site::Danbooru, Site::Derpibooru, Site::E621, Site::Furbooru, Site::Gelbooru, Site::Konachan, Site::Manebooru,
+        Site::Ponybooru, Site::Rule34, Site::Safebooru, Site::Tantabus, Site::Xbooru, Site::Yandere, Site::Hydrus, Site::Local,
     ];
+
+    /// The Settings › Beta switch a site comes with: without it the site isn't listed or searched.
+    pub fn beta(self) -> Option<&'static str> {
+        matches!(self, Site::Furbooru | Site::Manebooru | Site::Ponybooru).then_some("betaPhilomena")
+    }
 
     /// The id used in settings.json (sitesToSearch) and in saved favorites.
     pub fn id(self) -> &'static str {
@@ -42,6 +51,9 @@ impl Site {
             Site::Yandere => "YAND",
             Site::Hydrus => "HYDR",
             Site::Local => "LOCL",
+            Site::Furbooru => "FURB",
+            Site::Manebooru => "MANE",
+            Site::Ponybooru => "PONY",
         }
     }
 
@@ -63,6 +75,9 @@ impl Site {
             Site::Yandere => "Yande.re",
             Site::Hydrus => "Hydrus",
             Site::Local => "Your folders",
+            Site::Furbooru => "Furbooru",
+            Site::Manebooru => "Manebooru",
+            Site::Ponybooru => "Ponybooru",
         }
     }
 
@@ -78,6 +93,9 @@ impl Site {
             Site::Tantabus => "https://www.tantabus.ai",
             Site::Xbooru => "https://xbooru.com",
             Site::Yandere => "https://yande.re",
+            Site::Furbooru => "https://furbooru.org",
+            Site::Manebooru => "https://manebooru.art",
+            Site::Ponybooru => "https://ponybooru.org",
             // Hydrus's address is in the settings (hydrus::base).
             Site::Hydrus | Site::Local => "",
         }
@@ -85,7 +103,7 @@ impl Site {
 
     pub fn page_limit(self) -> usize {
         match self {
-            Site::Derpibooru | Site::Tantabus => 50,
+            Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => 50,
             _ => 100,
         }
     }
@@ -335,7 +353,7 @@ const RULE34_TERMS: &[(&str, &str)] = &[
 pub fn site_query(site: Site, text: &str) -> String {
     let terms = match site {
         Site::Danbooru | Site::E621 | Site::Konachan | Site::Yandere => DANBOORU_TERMS,
-        Site::Derpibooru | Site::Tantabus => PHILOMENA_TERMS,
+        Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => PHILOMENA_TERMS,
         Site::Gelbooru | Site::Xbooru => GELBOORU_TERMS,
         Site::Rule34 | Site::Safebooru => RULE34_TERMS,
         Site::Hydrus | Site::Local => &[],
@@ -350,7 +368,7 @@ pub fn site_query(site: Site, text: &str) -> String {
 
 /// The sites that can search by age, so they can show the hottest posts (the others would give the best of all time).
 pub fn hot_supported(site: Site) -> bool {
-    matches!(site, Site::E621 | Site::Danbooru | Site::Konachan | Site::Yandere | Site::Derpibooru | Site::Tantabus)
+    matches!(site, Site::E621 | Site::Danbooru | Site::Konachan | Site::Yandere | Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru)
 }
 
 fn hot_days(period: &str) -> i64 {
@@ -380,7 +398,7 @@ fn hot_query(site: Site, text: &str) -> String {
         let back = c.get(2).and_then(|b| b.as_str().parse::<i64>().ok()).filter(|b| *b > 0);
         if let Some((first, last)) = back.filter(|_| hot_supported(site)).map(|b| hot_span(chrono::Local::now().date_naive(), &period, b)) {
             return match site {
-                Site::Derpibooru | Site::Tantabus => format!("created_at.gte:{first} created_at.lt:{}", last + chrono::Duration::days(1)),
+                Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => format!("created_at.gte:{first} created_at.lt:{}", last + chrono::Duration::days(1)),
                 _ => format!("date:{first}..{last}"),
             };
         }
@@ -388,7 +406,7 @@ fn hot_query(site: Site, text: &str) -> String {
             Site::E621 => format!("date:{period}"),
             Site::Danbooru => format!("age:<{}", match period.as_str() { "day" => "1d", "week" => "1w", "month" => "1mo", _ => "1y" }),
             Site::Konachan | Site::Yandere => format!("date:>={}", (chrono::Local::now() - chrono::Duration::days(days)).format("%Y-%m-%d")),
-            Site::Derpibooru | Site::Tantabus => format!("created_at.gte:{days} days ago"),
+            Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => format!("created_at.gte:{days} days ago"),
             _ => String::new(),
         }
     })
@@ -419,7 +437,7 @@ pub fn tag_suggestions_url(site: Site, word: &str) -> Option<String> {
         Site::Gelbooru => format!("{base}/index.php?page=autocomplete2&term={w}&type=tag_query&limit=10"),
         Site::Rule34 => format!("https://api.rule34.xxx/autocomplete.php?q={w}"),
         Site::Safebooru | Site::Xbooru => format!("{base}/autocomplete.php?q={w}"),
-        Site::Derpibooru | Site::Tantabus => format!("{base}/api/v1/json/search/tags?q={w}*&per_page=10"),
+        Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => format!("{base}/api/v1/json/search/tags?q={w}*&per_page=10"),
         Site::Hydrus | Site::Local => return None,
     })
 }
@@ -467,8 +485,12 @@ pub fn request_url(c: &Config, cursor: &Cursor, search: &str) -> Option<String> 
         }
         Site::Danbooru => format!("{base}/posts.json?tags={query}&page={page}&limit={limit}"),
         Site::Konachan | Site::Yandere => format!("{base}/post.json?tags={query}&page={page}&limit={limit}"),
-        Site::Derpibooru | Site::Tantabus => {
-            let key = if site == Site::Derpibooru { &c.derpibooru_key } else { &c.tantabus_key };
+        Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => {
+            let key = match site {
+                Site::Derpibooru => c.derpibooru_key.as_str(),
+                Site::Tantabus => c.tantabus_key.as_str(),
+                _ => "",
+            };
             let key = if key.is_empty() { String::new() } else { format!("&key={}", enc(key)) };
             let q = enc(&philomena_query(&site_query(site, search)));
             format!("{base}/api/v1/json/search/images?q={q}&page={page}&per_page={limit}{key}")
@@ -512,7 +534,7 @@ fn parse_posts(c: &Config, site: Site, body: &str) -> Result<(Vec<Slide>, usize)
             .map(|p| (p.iter().filter_map(|v| e621(c, &e621_old_post(v.clone()))).collect(), p.len())),
         Site::Danbooru => json_posts(body, None).map(|p| (p.iter().filter_map(|v| danbooru(c, v)).collect(), p.len())),
         Site::Konachan | Site::Yandere => json_posts(body, None).map(|p| (p.iter().filter_map(|v| moebooru(c, site, v)).collect(), p.len())),
-        Site::Derpibooru | Site::Tantabus => json_posts(body, Some("images")).map(|p| (p.iter().filter_map(|v| philomena(c, site, v)).collect(), p.len())),
+        Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => json_posts(body, Some("images")).map(|p| (p.iter().filter_map(|v| philomena(c, site, v)).collect(), p.len())),
         Site::Safebooru => safebooru(c, body),
         Site::Gelbooru | Site::Rule34 | Site::Xbooru => dapi(c, site, body),
         Site::Hydrus | Site::Local => Ok((vec![], 0)),

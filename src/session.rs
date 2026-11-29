@@ -53,7 +53,10 @@ pub fn config(store: &Store) -> Config {
 /// The sites ticked in `sitesToSearch` (Safebooru when nothing is saved, as in the web version).
 pub fn ticked_sites(store: &Store) -> Vec<Site> {
     match store.get("sitesToSearch") {
-        Some(Value::Object(map)) => Site::ALL.into_iter().filter(|s| map.get(s.id()).and_then(Value::as_bool) == Some(true)).collect(),
+        Some(Value::Object(map)) => Site::ALL
+            .into_iter()
+            .filter(|s| map.get(s.id()).and_then(Value::as_bool) == Some(true) && s.beta().is_none_or(|beta| store.flag(beta)))
+            .collect(),
         _ => vec![Site::Safebooru],
     }
 }

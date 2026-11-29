@@ -38,6 +38,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Slideshow", "betaShuffle", "Shuffle any list, from a hotkey or the side panel"),
     ("Slideshow", "betaTempoKeys", "+ and − change the seconds a slide"),
     ("Slideshow", "betaFileActions", "Copy the post's link and show the file in its folder, from hotkeys or the side panel"),
+    ("Sites & accounts", "betaPhilomena", "Furbooru, Manebooru and Ponybooru among the sites (Philomena sites like Derpibooru)"),
     ("Sites & accounts", "betaE926", "e621 as e926: its safe-only twin, with the same accounts and favorites"),
     ("Favorites", "betaStats", "Your favorites in numbers (Settings › Favorites): the months and the commonest artists, characters, species and tags"),
     ("Favorites", "betaPoolPages", "New pages in saved pools: +3 on the pool's cover, until it is opened"),
@@ -420,7 +421,7 @@ impl App {
         ui.heading("Sites & accounts");
         let ticked = super::session::ticked_sites(&self.store);
         theme::group(ui, "Sites to search", |ui| {
-            for site in Site::ALL {
+            for site in self.sites_shown() {
                 let mut on = ticked.contains(&site);
                 if theme::row(ui, site.name(), |ui| theme::toggle(ui, &mut on).changed()) {
                     let map: serde_json::Map<String, Value> = Site::ALL.iter().map(|s| (s.id().to_string(), json!(if *s == site { on } else { ticked.contains(s) }))).collect();
@@ -792,7 +793,7 @@ impl App {
                     }
                     let mut ids: Vec<String> = entry["sites"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
                     let shine = ui.menu_button(format!("Sites ({})", ids.len()), |ui| {
-                        for site in Site::ALL {
+                        for site in self.sites_shown() {
                             let mut on = ids.iter().any(|i| i == site.id());
                             if ui.checkbox(&mut on, site.name()).changed() {
                                 ids.retain(|i| i != site.id());
