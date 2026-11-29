@@ -886,8 +886,13 @@ impl App {
                 dates
             })
         });
-        let starts = dates.as_ref().map_or(&[][..], |d| &d.0[..]);
-        let (cells, headers, total, column) = masonry_in_sections(&ratios, starts, rect.width() - theme::S2, target);
+        let (cells, headers, total, column) = match &dates {
+            Some(dates) => rows_in_sections(&ratios, &dates.0, rect.width() - theme::S2, target),
+            None => {
+                let (cells, total, column) = masonry(&ratios, rect.width() - theme::S2, target);
+                (cells, vec![], total, column)
+            }
+        };
         // Wide columns get the sites' larger samples, as their thumbnails are about 150 px.
         let big = column * ui.ctx().pixels_per_point() > 200.0;
         let (mut go, mut near_end, mut fave, mut artist_search) = (None, false, None, None);
@@ -940,11 +945,18 @@ impl App {
             }
             if let Some(dates) = &dates {
                 let today = chrono::Local::now().date_naive();
-                for (top, start) in headers.iter().zip(&dates.0) {
-                    let header = egui::Rect::from_min_size(egui::pos2(0.0, *top), Vec2::new(rect.width(), SECTION_HEADER));
+                for ((at, room), start) in headers.iter().zip(&dates.0) {
+                    let header = egui::Rect::from_min_size(*at, Vec2::new(*room, SECTION_HEADER));
                     if header.intersects(viewport) {
-                        let at = egui::pos2(theme::S1, header.center().y) + origin;
-                        ui.painter().text(at, egui::Align2::LEFT_CENTER, day_label(dates.1[*start], today), theme::semibold(15.0), t.text);
+                        // The short date where the long one doesn't fit over the day's pictures in this row.
+                        let painter = ui.painter().with_clip_rect(header.translate(origin));
+                        let layout = |text: String| painter.layout_no_wrap(text, theme::semibold(15.0), t.text);
+                        let mut date = layout(day_label(dates.1[*start], today));
+                        if date.size().x > *room {
+                            date = layout(day_label_short(dates.1[*start], today));
+                        }
+                        let place = egui::pos2(header.left(), header.center().y - date.size().y / 2.0) + origin;
+                        painter.galley(place, date, t.text);
                     }
                 }
             }
@@ -1069,37 +1081,69 @@ impl App {
 /// column, starting below the toolbar. Very tall or wide ones are kept within 1:4 and 3:1 (letterboxed).
 /// Returns the places, the height of them all and the width of a column.
 pub fn masonry(ratios: &[f32], width: f32, target: f32) -> (Vec<egui::Rect>, f32, f32) {
-    let (cells, _, total, column) = masonry_in_sections(ratios, &[], width, target);
-    (cells, total, column)
-}
-
-/// The height of a date over a mosaic's section.
-const SECTION_HEADER: f32 = 40.0;
-
-/// `masonry`, but the pictures from each index in `starts` (ascending) on begin below all the ones before them,
-/// under a header. Also returns the top of each header.
-pub fn masonry_in_sections(ratios: &[f32], starts: &[usize], width: f32, target: f32) -> (Vec<egui::Rect>, Vec<f32>, f32, f32) {
     let columns = ((width + THUMB_GAP) / (target + THUMB_GAP)).floor().max(1.0) as usize;
     let column = (width - THUMB_GAP * (columns - 1) as f32) / columns as f32;
     let mut heights = vec![TOP_INSET; columns];
-    let mut headers = Vec::with_capacity(starts.len());
-    let mut next = starts.iter().peekable();
     let cells = ratios
         .iter()
-        .enumerate()
-        .map(|(n, ratio)| {
-            if next.next_if(|s| **s == n).is_some() {
-                let top = heights.iter().copied().fold(TOP_INSET, f32::max) + if n == 0 { 0.0 } else { theme::S3 };
-                headers.push(top);
-                heights.fill(top + SECTION_HEADER);
-            }
+        .map(|ratio| {
             let c = (0..columns).min_by(|a, b| heights[*a].total_cmp(&heights[*b])).unwrap_or(0);
             let cell = egui::Rect::from_min_size(egui::pos2(c as f32 * (column + THUMB_GAP), heights[c]), Vec2::new(column, column * ratio.clamp(0.25, 3.0)));
             heights[c] = cell.bottom() + THUMB_GAP;
             cell
         })
         .collect();
-    (cells, headers, heights.iter().copied().fold(0.0, f32::max) + theme::S3, column)
+    (cells, heights.iter().copied().fold(0.0, f32::max) + theme::S3, column)
+}
+
+/// The height of a date over a row of the mosaic split by day.
+const SECTION_HEADER: f32 = 40.0;
+/// The space between two days in one row.
+const DAY_GAP: f32 = theme::S4;
+
+/// The mosaic split by day (`mosaicDates`): rows that fill the width, as many days to a row as fit, each day's date
+/// over its first picture, so a day of two pictures doesn't take a row of its own. A row takes the pictures that bring
+/// its height nearest to 0.8 × `target`; the last row isn't stretched. `starts` (ascending) are the days' first
+/// pictures. Returns the places, each date's place and the room it has in its row, the height of them all and the
+/// row height asked for.
+pub fn rows_in_sections(ratios: &[f32], starts: &[usize], width: f32, target: f32) -> (Vec<egui::Rect>, Vec<(egui::Pos2, f32)>, f32, f32) {
+    let height = target * 0.8;
+    let widths: Vec<f32> = ratios.iter().map(|r| height / r.clamp(0.25, 3.0)).collect();
+    let starts_day = |n: usize| starts.binary_search(&n).is_ok();
+    let gap = |n: usize, first: usize| if n == first { 0.0 } else if starts_day(n) { DAY_GAP } else { THUMB_GAP };
+    let (mut cells, mut headers) = (vec![egui::Rect::NOTHING; widths.len()], Vec::with_capacity(starts.len()));
+    let (mut top, mut first) = (TOP_INSET, 0);
+    while first < widths.len() {
+        let (mut end, mut sum, mut gaps, mut full) = (first, 0.0, 0.0, false);
+        while end < widths.len() {
+            let (s, g) = (sum + widths[end], gaps + gap(end, first));
+            if end > first && s + g > width {
+                // With this picture the row shrinks, without it it grows: whichever is nearer.
+                if (s / (width - g)) < (width - gaps) / sum {
+                    (sum, gaps, end) = (s, g, end + 1);
+                }
+                full = true;
+                break;
+            }
+            (sum, gaps, end) = (s, g, end + 1);
+        }
+        let scale = if full || sum + gaps > width { (width - gaps) / sum } else { 1.0 };
+        let dated = (first..end).any(starts_day);
+        let y = top + if dated { SECTION_HEADER } else { 0.0 };
+        let mut x = 0.0;
+        for n in first..end {
+            x += gap(n, first);
+            cells[n] = egui::Rect::from_min_size(egui::pos2(x, y), Vec2::new(widths[n] * scale, height * scale));
+            x = cells[n].right();
+        }
+        for n in (first..end).filter(|n| starts_day(*n)) {
+            let last = (n + 1..end).find(|k| starts_day(*k)).unwrap_or(end) - 1;
+            headers.push((egui::pos2(cells[n].left(), top), cells[last].right() - cells[n].left()));
+        }
+        top = y + height * scale + if end < widths.len() && starts_day(end) { theme::S3 } else { THUMB_GAP };
+        first = end;
+    }
+    (cells, headers, top + theme::S3, height)
 }
 
 /// Where a mosaic gets a new date: wherever a post is from another day (local time) than the one before it.
@@ -1116,6 +1160,15 @@ fn day_label(day: Option<chrono::NaiveDate>, today: chrono::NaiveDate) -> String
         Some(d) if Some(d) == today.pred_opt() => "Yesterday".into(),
         Some(d) if d.year() == today.year() => d.format("%A %-d %B").to_string(),
         Some(d) => d.format("%A %-d %B %Y").to_string(),
+    }
+}
+
+/// "Today", "Yesterday", "25 Nov", with the year when it isn't this one: for a day with little room in its row.
+fn day_label_short(day: Option<chrono::NaiveDate>, today: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    match day {
+        Some(d) if d != today && Some(d) != today.pred_opt() => d.format(if d.year() == today.year() { "%-d %b" } else { "%-d %b %Y" }).to_string(),
+        other => day_label(other, today),
     }
 }
 
@@ -1166,19 +1219,26 @@ mod tests {
     }
 
     #[test]
-    fn sections_start_below_everything_before_them() {
+    fn days_share_rows_that_fill_the_width() {
         let d = |n| chrono::NaiveDate::from_ymd_opt(2026, 11, n);
         let starts = day_starts(&[d(12), d(12), d(11), None]);
         assert_eq!(starts, [0, 2, 3]);
-        let (cells, headers, _, _) = masonry_in_sections(&[1.0, 2.0, 1.0, 1.0], &starts, 206.0, 100.0);
-        assert_eq!(headers[0], TOP_INSET);
-        assert_eq!(cells[0].top(), TOP_INSET + SECTION_HEADER);
-        // The third picture goes under the taller second one, at the left.
-        assert!(headers[1] > cells[1].bottom() && cells[2].top() == headers[1] + SECTION_HEADER && cells[2].left() == 0.0);
+        // Three days of square pictures (80 high and wide at the target 100) fit in one row of 400, each date over its
+        // first picture, as wide as its pictures; the last row isn't stretched.
+        let (cells, headers, _, height) = rows_in_sections(&[1.0; 4], &starts, 400.0, 100.0);
+        assert_eq!(height, 80.0);
+        assert!(cells.iter().all(|c| c.top() == TOP_INSET + SECTION_HEADER && c.height() == 80.0));
+        assert_eq!(headers.len(), 3);
+        assert_eq!(headers[1], (egui::pos2(cells[2].left(), TOP_INSET), 80.0));
+        assert_eq!(cells[2].left(), cells[1].right() + DAY_GAP);
+        // In 300 a full row takes the fourth picture too (shrinking a little is nearer than growing) and fills the width.
+        let (cells, _, _, _) = rows_in_sections(&[1.0; 6], &[0], 300.0, 100.0);
+        assert!((cells[3].right() - 300.0).abs() < 0.01 && cells[4].top() > cells[3].bottom());
         let today = d(12).unwrap();
         assert_eq!(day_label(d(12), today), "Today");
         assert_eq!(day_label(d(11), today), "Yesterday");
         assert_eq!(day_label(d(9), today), "Monday 9 November");
         assert_eq!(day_label(chrono::NaiveDate::from_ymd_opt(2025, 1, 2), today), "Thursday 2 January 2025");
+        assert_eq!(day_label_short(d(9), today), "9 Nov");
     }
 }
