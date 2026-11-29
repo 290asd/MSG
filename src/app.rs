@@ -1597,8 +1597,8 @@ impl App {
         self.notice("Shuffled.");
     }
 
-    /// Beta (111): the sound off, or on again as the speaker button does (which also takes away the warning of a
-    /// changed sound output).
+    /// M: the sound off, or on again as the speaker button does (which also takes away the warning of a changed sound
+    /// output).
     fn toggle_mute(&mut self) {
         let muted = !self.flag("videoMuted");
         self.set("videoMuted", json!(muted));
@@ -1612,8 +1612,8 @@ impl App {
         self.notice(if muted { "Sound off." } else { "Sound on." });
     }
 
-    /// Beta (114): the window out of sight at once, the slideshow stopped and the sound off (the speaker button turns
-    /// it on again).
+    /// The panic key (F12): the window out of sight at once, the slideshow stopped and the sound off (the speaker
+    /// button turns it on again). It works on every page.
     fn panic(&mut self, ctx: &egui::Context) {
         self.playing = false;
         self.set("videoMuted", json!(true));
@@ -1799,19 +1799,19 @@ impl App {
                 self.go_back();
             }
             "openReadingList" => self.open_reading(),
-            // Beta: shuffling (also on the mosaic), the tempo, the post's link and its file.
-            "shuffle" if !self.covered() || self.on_mosaic() => self.shuffle(),
-            "slower" | "faster" if !self.covered() => self.change_tempo(action == "slower"),
-            "copyLink" if !self.covered() => self.copy_link(ctx),
-            "showInFolder" if !self.covered() => self.show_in_folder(),
-            "panic" => self.panic(ctx),
-            "present" => self.present(ctx),
-            "openHistory" => self.open_history(),
             "mute" => self.toggle_mute(),
             "fullscreen" => {
                 let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
             }
+            "panic" => self.panic(ctx),
+            // Beta: shuffling (also on the mosaic), the tempo, the post's link and its file.
+            "shuffle" if !self.covered() || self.on_mosaic() => self.shuffle(),
+            "slower" | "faster" if !self.covered() => self.change_tempo(action == "slower"),
+            "copyLink" if !self.covered() => self.copy_link(ctx),
+            "showInFolder" if !self.covered() => self.show_in_folder(),
+            "present" => self.present(ctx),
+            "openHistory" => self.open_history(),
             "unfave" if !self.covered() => self.unfave_now(),
             "undoUnfave" if !self.covered() => self.undo_unfave(),
             // Esc: the screen before; with none left, out of fullscreen.
@@ -1838,7 +1838,7 @@ impl App {
         if self.presenting.is_some() {
             return;
         }
-        // Fixed keys: Enter also plays and pauses, F11 is fullscreen, Esc and mouse back go back, 1–0 are the quick searches.
+        // Fixed keys: Enter also plays and pauses, Esc and mouse back go back, 1–0 are the quick searches.
         for event in &events {
             // Mouse back as in a browser, unless the user bound it to something.
             if let egui::Event::PointerButton { button: egui::PointerButton::Extra1, pressed: true, modifiers, .. } = event {
@@ -1848,11 +1848,6 @@ impl App {
             }
             if let egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } = event {
                 match key {
-                    // Beta (111): then the fullscreen action has F11, and it can be moved to another key.
-                    egui::Key::F11 if !self.flag("betaMoreKeys") => {
-                        let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
-                    }
                     // An open menu closes by itself on this press.
                     // A drawer swiped out goes back in first.
                     egui::Key::Escape if self.drawer_swiped => self.drawer_swiped = false,

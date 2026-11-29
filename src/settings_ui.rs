@@ -53,8 +53,6 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Downloads & storage", "betaDownloadFaves", "A download becomes a favorite too"),
     ("Downloads & storage", "betaNameTemplate", "Name downloads from a template, like {artist}/{id}.{ext}"),
     ("Downloads & storage", "betaSpeedLimit", "A speed limit for downloads: the Download button, Download all and the offline copies together"),
-    ("Hotkeys", "betaMoreKeys", "More hotkeys: sound off and on (M), and fullscreen (F11) to any key"),
-    ("Hotkeys", "betaPanicKey", "Panic key (F12): hides the window at once, stops the slideshow and turns the sound off"),
 ];
 
 const TABS: [(Tab, char, &str); 11] = [
