@@ -360,7 +360,8 @@ pub fn request_url(c: &Config, cursor: &Cursor, search: &str) -> Option<String> 
             };
             format!("https://api.rule34.xxx/index.php?page=dapi&s=post&q=index{auth}&tags={query}&pid={}&limit={limit}", page - 1)
         }
-        Site::Safebooru | Site::Xbooru => format!("{base}/index.php?page=dapi&s=post&q=index&tags={query}&pid={}&limit={limit}", page - 1),
+        Site::Safebooru => format!("{base}/index.php?page=dapi&s=post&q=index&json=1&tags={query}&pid={}&limit={limit}", page - 1),
+        Site::Xbooru => format!("{base}/index.php?page=dapi&s=post&q=index&tags={query}&pid={}&limit={limit}", page - 1),
         Site::Hydrus | Site::Local => return None,
     })
 }
@@ -383,7 +384,8 @@ fn parse_posts(c: &Config, site: Site, body: &str) -> Result<(Vec<Slide>, usize)
         Site::Danbooru => json_posts(body, None).map(|p| (p.iter().filter_map(|v| danbooru(c, v)).collect(), p.len())),
         Site::Konachan | Site::Yandere => json_posts(body, None).map(|p| (p.iter().filter_map(|v| moebooru(c, site, v)).collect(), p.len())),
         Site::Derpibooru | Site::Tantabus => json_posts(body, Some("images")).map(|p| (p.iter().filter_map(|v| philomena(c, site, v)).collect(), p.len())),
-        Site::Gelbooru | Site::Rule34 | Site::Safebooru | Site::Xbooru => dapi(c, site, body),
+        Site::Safebooru => safebooru(c, body),
+        Site::Gelbooru | Site::Rule34 | Site::Xbooru => dapi(c, site, body),
         Site::Hydrus | Site::Local => Ok((vec![], 0)),
     }
 }
@@ -599,38 +601,68 @@ fn dapi(c: &Config, site: Site, body: &str) -> Result<(Vec<Slide>, usize), Strin
     let slides = posts
         .iter()
         .filter_map(|p| {
-            let field = |name: &str| -> String {
+            dapi_post(c, site, &|name: &str| -> String {
                 p.attribute(name).map(String::from).or_else(|| p.children().find(|n| n.has_tag_name(name)).and_then(|n| n.text()).map(String::from)).unwrap_or_default()
-            };
-            let (file, preview) = (field("file_url"), field("preview_url"));
-            if file.is_empty() {
-                return None;
-            }
-            let tags = field("tags");
-            let tags = tags.trim().to_string();
-            let kind = c.accepts(&file, Some(&field("rating")), &tags)?;
-            let id = field("id");
-            let fix = |u: &str| if let Some(rest) = u.strip_prefix("//") { format!("https://{rest}") } else { u.to_string() };
-            let view = format!("{}/index.php?page=post&s=view&id={id}", site.url());
-            Some(Slide {
-                site_id: site.id().into(),
-                preview_file_url: if site == Site::Safebooru || preview.is_empty() { fix(&file) } else { fix(&preview) },
-                viewable_website_post_url: view,
-                width: field("width").parse().unwrap_or(0),
-                height: field("height").parse().unwrap_or(0),
-                date: iso_date(&field("created_at")),
-                score: field("score").parse().unwrap_or(0),
-                media_type: kind,
-                md5: field("md5"),
-                tags,
-                file_url: fix(&file),
-                id: Value::String(id),
-                sources: web_sources(Some(field("source").as_str())),
-                ..Default::default()
             })
         })
         .collect();
     Ok((slides, posts.len()))
+}
+
+// Safebooru's XML gives every post rating "q" (seen 29.11.2026), so it is read as JSON, which has the real rating.
+// No results is an empty answer, not "[]".
+fn safebooru(c: &Config, body: &str) -> Result<(Vec<Slide>, usize), String> {
+    if body.trim().is_empty() {
+        return Ok((vec![], 0));
+    }
+    let posts = json_posts(body, None)?;
+    let slides = posts
+        .iter()
+        .filter_map(|p| {
+            dapi_post(c, Site::Safebooru, &|name: &str| {
+                let name = match name {
+                    "md5" => "hash",
+                    "created_at" => "change",
+                    other => other,
+                };
+                match &p[name] {
+                    Value::String(s) => s.clone(),
+                    Value::Number(n) => n.to_string(),
+                    _ => String::new(),
+                }
+            })
+        })
+        .collect();
+    Ok((slides, posts.len()))
+}
+
+fn dapi_post(c: &Config, site: Site, field: &dyn Fn(&str) -> String) -> Option<Slide> {
+    let (file, preview) = (field("file_url"), field("preview_url"));
+    if file.is_empty() {
+        return None;
+    }
+    let tags = field("tags");
+    let tags = tags.trim().to_string();
+    let kind = c.accepts(&file, Some(&field("rating")), &tags)?;
+    let id = field("id");
+    let fix = |u: &str| if let Some(rest) = u.strip_prefix("//") { format!("https://{rest}") } else { u.to_string() };
+    let view = format!("{}/index.php?page=post&s=view&id={id}", site.url());
+    Some(Slide {
+        site_id: site.id().into(),
+        preview_file_url: if site == Site::Safebooru || preview.is_empty() { fix(&file) } else { fix(&preview) },
+        viewable_website_post_url: view,
+        width: field("width").parse().unwrap_or(0),
+        height: field("height").parse().unwrap_or(0),
+        date: iso_date(&field("created_at")),
+        score: field("score").parse().unwrap_or(0),
+        media_type: kind,
+        md5: field("md5"),
+        tags,
+        file_url: fix(&file),
+        id: Value::String(id),
+        sources: web_sources(Some(field("source").as_str())),
+        ..Default::default()
+    })
 }
 
 #[cfg(test)]
@@ -656,6 +688,19 @@ mod tests {
 
     fn config() -> Config {
         Config { images: true, gifs: true, videos: true, blacklist: ["bad".to_string()].into(), ..Default::default() }
+    }
+
+    #[test]
+    fn safebooru_json_has_the_real_rating() {
+        let body = r#"[{"preview_url":"https:\/\/safebooru.org\/thumbnails\/1\/thumbnail_a.jpg","file_url":"https:\/\/safebooru.org\/images\/1\/a.jpg","hash":"abc","width":868,"height":1200,"id":7358940,"change":1795919432,"rating":"general","score":null,"tags":"1girl solo","source":""},
+            {"file_url":"https:\/\/safebooru.org\/images\/1\/b.jpg","id":2,"rating":"questionable","tags":"x"}]"#;
+        let c = Config { safe: true, ..config() };
+        let (slides, count) = parse(&c, Site::Safebooru, body).unwrap();
+        assert_eq!((slides.len(), count), (1, 2));
+        let s = &slides[0];
+        assert_eq!((s.md5.as_str(), s.width, s.id.as_str()), ("abc", 868, Some("7358940")));
+        assert!(s.date.starts_with("2026-"));
+        assert_eq!(parse(&c, Site::Safebooru, "").unwrap().1, 0);
     }
 
     #[test]
