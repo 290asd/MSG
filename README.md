@@ -30,7 +30,7 @@ Rule34 needs an API key; the other sites can use one for your own account. Add t
 
 ![The slideshow with the drawer open](img/screenshots/slideshow.jpg)
 
-![The Aero theme](img/screenshots/mosaic-aero.jpg)
+![The Sky theme](img/screenshots/mosaic-sky.jpg)
 
 ![The welcome page](img/screenshots/welcome.jpg)
 

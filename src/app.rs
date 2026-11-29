@@ -611,6 +611,9 @@ impl App {
     }
 
     pub fn apply_theme(&self, ctx: &egui::Context) {
+        if let Some(name) = theme::renamed(&self.text("themeName")) {
+            self.set("themeName", json!(name));
+        }
         let has_light = theme::set_theme(ctx, &self.text("themeName"));
         ctx.set_theme(match self.text("appTheme").as_str() {
             _ if !has_light => egui::ThemePreference::Dark,

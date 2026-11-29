@@ -76,7 +76,7 @@ pub struct Tokens {
     /// What lies over the blurred window in a glass surface, and over the blurred picture behind everything.
     pub glass: Color32,
     pub ambient: Color32,
-    /// The white of the shine on the upper half of buttons and bars (Aero); 0 = none.
+    /// The white of the shine on the upper half of buttons and bars (Sky); 0 = none.
     pub gloss: u8,
 }
 
@@ -125,8 +125,8 @@ pub const LIGHT: Tokens = Tokens {
     gloss: 0,
 };
 
-/// e621's Hexagon theme (e621ng `_theme_hexagon.scss`): navy, gold links, its tag colours. Dark only.
-pub const E621: Tokens = Tokens {
+/// Navy: deep navy, gold links and tag colours of its own. Dark only.
+pub const NAVY: Tokens = Tokens {
     base: Color32::from_rgb(0x02, 0x0f, 0x23),
     surface: Color32::from_rgb(0x15, 0x2f, 0x56),
     raised: Color32::from_rgb(0x1f, 0x3c, 0x67),
@@ -146,8 +146,8 @@ pub const E621: Tokens = Tokens {
     gloss: 0,
 };
 
-/// Frutiger Aero / Windows Vista: sky blue, aqua and grass green, clear glass.
-pub const AERO_LIGHT: Tokens = Tokens {
+/// Sky: sky blue, aqua and grass green, clear glass with a shine.
+pub const SKY_LIGHT: Tokens = Tokens {
     base: Color32::from_rgb(0xdc, 0xec, 0xf7),
     surface: Color32::from_rgb(0xf2, 0xf8, 0xfc),
     raised: Color32::from_rgb(0xff, 0xff, 0xff),
@@ -167,7 +167,7 @@ pub const AERO_LIGHT: Tokens = Tokens {
     gloss: 120,
 };
 
-pub const AERO_DARK: Tokens = Tokens {
+pub const SKY_DARK: Tokens = Tokens {
     base: Color32::from_rgb(0x07, 0x16, 0x24),
     surface: Color32::from_rgb(0x0e, 0x25, 0x38),
     raised: Color32::from_rgb(0x15, 0x33, 0x49),
@@ -188,7 +188,16 @@ pub const AERO_DARK: Tokens = Tokens {
 };
 
 /// The themes: (setting, name, dark, light). A theme without a light look has `None`.
-pub const THEMES: [(&str, &str, &Tokens, Option<&Tokens>); 3] = [("msg", "MSG", &DARK, Some(&LIGHT)), ("e621", "e621", &E621, None), ("aero", "Aero", &AERO_DARK, Some(&AERO_LIGHT))];
+pub const THEMES: [(&str, &str, &Tokens, Option<&Tokens>); 3] = [("msg", "MSG", &DARK, Some(&LIGHT)), ("navy", "Navy", &NAVY, None), ("sky", "Sky", &SKY_DARK, Some(&SKY_LIGHT))];
+
+/// A theme saved under the name it had before (until 29.11.2026), by its name now.
+pub fn renamed(name: &str) -> Option<&'static str> {
+    match name {
+        "e621" => Some("navy"),
+        "aero" => Some("sky"),
+        _ => None,
+    }
+}
 
 /// The chosen theme, an index in THEMES.
 static THEME: AtomicU8 = AtomicU8::new(0);
