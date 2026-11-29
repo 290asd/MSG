@@ -75,6 +75,16 @@ impl Favorites {
         }
     }
 
+    /// Beta (85): a removed favorite back where it was in the list and in the view.
+    pub fn put_back(&mut self, slide: Slide, (item, shown): (usize, usize)) {
+        if self.contains(&slide) {
+            return;
+        }
+        self.items.insert(item.min(self.items.len()), slide.clone());
+        self.view.insert(shown.min(self.view.len()), slide);
+        self.reindex();
+    }
+
     /// Adds without duplicates; returns how many were new.
     pub fn add_many(&mut self, slides: Vec<Slide>) -> usize {
         let before = self.items.len();

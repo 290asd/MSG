@@ -418,6 +418,8 @@ pub struct App {
     pub follow_unknown: Vec<String>,
     /// Beta (19): the word Home › Following is narrowed to.
     pub follow_find: String,
+    /// Beta (85): the favorites removed at once, and where they were (in the list, in the view), for putting back.
+    removed: Vec<(Slide, (usize, usize))>,
     pub recording: Option<(String, usize)>,
     suggest: Suggest,
     /// The reading list as it was left (and the slide it was on), so that Home is there at once.
@@ -526,6 +528,7 @@ impl App {
             follow_box: String::new(),
             follow_unknown: vec![],
             follow_find: String::new(),
+            removed: vec![],
             recording: None,
             suggest: Suggest::default(),
             home_kept: None,
@@ -1268,6 +1271,37 @@ impl App {
         self.downloader.schedule(Duration::from_secs(5));
     }
 
+    /// Beta (85): browsing the favorites, the one on the screen out at once, without the second press; undoUnfave
+    /// (Ctrl+Z) puts it back where it was.
+    fn unfave_now(&mut self) {
+        if self.mode != Mode::Favorites {
+            return self.notice("This removes favorites while you go through your favorites.");
+        }
+        let Some(slide) = self.current() else { return };
+        let at = (self.fav.items.iter().position(|s| s.key() == slide.key()).unwrap_or(0), self.idx());
+        self.unfave = Some((slide.file_url.clone(), Instant::now()));
+        self.toggle_favorite_of(slide.clone());
+        self.removed.push((slide, at));
+        let undo = self.hotkeys.map.get("undoUnfave").and_then(|c| c.first()).map(|c| hotkeys::label(*c));
+        self.notice(match undo {
+            Some(key) => format!("Removed from the favorites ({key} puts it back)."),
+            None => "Removed from the favorites.".into(),
+        });
+    }
+
+    /// Beta (85): the last favorite removed with unfave back where it was.
+    fn undo_unfave(&mut self) {
+        let Some((slide, at)) = self.removed.pop() else { return self.notice("Nothing to put back.") };
+        self.fav.put_back(slide.clone(), at);
+        self.fav.save(&self.store);
+        favorites::sync_e621(&self.engine, &self.tx, &slide, true);
+        super::hydrus::sync(&self.engine, &self.tx, &slide, true);
+        if self.mode == Mode::Favorites {
+            self.set_idx(at.1);
+        }
+        self.notice("Put back in the favorites.");
+    }
+
     /// ♥ was pressed once on this favorite, a moment ago.
     fn unfave_armed(&self, slide: &Slide) -> bool {
         self.unfave.as_ref().is_some_and(|(url, at)| *url == slide.file_url && at.elapsed() < UNFAVE_WAIT)
@@ -1517,6 +1551,8 @@ impl App {
             "copyLink" if !self.covered() => self.copy_link(ctx),
             "showInFolder" if !self.covered() => self.show_in_folder(),
             "panic" => self.panic(ctx),
+            "unfave" if !self.covered() => self.unfave_now(),
+            "undoUnfave" if !self.covered() => self.undo_unfave(),
             // Esc: the screen before; with none left, out of fullscreen.
             "back"
                 if !self.go_back() && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) => {
