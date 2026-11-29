@@ -98,7 +98,8 @@ fn releases() -> (String, String, String) {
         Ok(base) => (format!("{base}/latest"), format!("{base}/releases"), format!("{base}/")),
         Err(_) => (
             format!("https://api.github.com/repos/{REPO}/releases/latest"),
-            format!("https://api.github.com/repos/{REPO}/releases?per_page=20"),
+            // GitHub lists them by version, not by date (beta.N before algo.N), so many are read for one line's newest.
+            format!("https://api.github.com/repos/{REPO}/releases?per_page=100"),
             format!("https://github.com/{REPO}/releases/download/"),
         ),
     }
