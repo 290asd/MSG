@@ -2724,7 +2724,10 @@ impl App {
         if self.notices.is_empty() {
             return;
         }
-        egui::Area::new(egui::Id::new("toasts")).anchor(egui::Align2::LEFT_BOTTOM, [12.0, -80.0]).show(ctx, |ui| {
+        // In the slideshow at the left above the player; on the pages at the bottom in the middle, where nothing else is.
+        let slideshow = !self.covered() && !self.onboarding;
+        let (place, offset) = if slideshow { (egui::Align2::LEFT_BOTTOM, [12.0, -80.0]) } else { (egui::Align2::CENTER_BOTTOM, [0.0, -24.0]) };
+        egui::Area::new(egui::Id::new("toasts")).anchor(place, offset).show(ctx, |ui| {
             for (text, _) in &self.notices {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_max_width(520.0);
