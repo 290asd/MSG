@@ -857,7 +857,10 @@ impl App {
             } else {
                 "No posts."
             };
-            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(16.0), tok(ui.ctx()).text2);
+            // Posts were found but the filters hid them all: say so under it.
+            let why = self.search.as_ref().filter(|_| !favorites).map(|s| super::sites::hidden_reason(s.hidden())).unwrap_or_default();
+            let text = if why.is_empty() { text.to_string() } else { format!("{text}\n{}{}", why[..1].to_uppercase(), &why[1..]) };
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text,egui::FontId::proportional(16.0), tok(ui.ctx()).text2);
             return;
         }
         let target = self.number("readingThumbWidth") as f32;

@@ -145,7 +145,13 @@ pub struct Search {
     basis: Vec<(Option<String>, Site)>,
     /// A front page read from Hydrus first: its tag there (hydrus::front_page).
     pub home: Option<String>,
+    /// Pages in a row that added nothing (all hidden or seen): the window reads on by itself only up to DRY_PAGES.
+    pub dry: usize,
 }
+
+/// How many pages that add nothing are read on without the user scrolling: a blacklist that hides everything
+/// would otherwise read a big search to its end.
+pub const DRY_PAGES: usize = 5;
 
 impl Search {
     pub fn new(generation: u64, text: &str, sites: Vec<Site>, store: &Store) -> Search {
@@ -163,6 +169,7 @@ impl Search {
             seen: HashSet::new(),
             include_dupes: store.flag("includeDupes"),
             home: None,
+            dry: 0,
         }
     }
 
@@ -204,6 +211,16 @@ impl Search {
     /// (id, name, page count) of the e621 pool being read.
     pub fn pool(&self) -> Option<(u64, String, usize)> {
         self.cursors.iter().find_map(|c| c.pool.as_ref()).map(|p| (p.id, p.name.clone(), p.post_ids.len()))
+    }
+
+    /// What the filters hid on every site, for an empty result (sites::hidden_reason).
+    pub fn hidden(&self) -> sites::Hidden {
+        self.cursors.iter().fold([0; 3], |mut sum, c| {
+            for (s, n) in sum.iter_mut().zip(c.hidden) {
+                *s += n;
+            }
+            sum
+        })
     }
 
     pub fn has_more(&self) -> bool {
@@ -283,6 +300,11 @@ impl Search {
             fresh = spread(fresh, &batch.owners);
         }
         let added = fresh.len();
+        if added > 0 {
+            self.dry = 0;
+        } else if batch.done {
+            self.dry += 1;
+        }
         self.slides.append(&mut fresh);
         added
     }
@@ -393,7 +415,15 @@ async fn fetch_page(engine: &Engine, cfg: &Config, mut cursor: Cursor, text: &st
         cursor.exhausted = true;
         return (cursor, vec![], None);
     };
-    match net::get_text(&engine.client, &engine.store, &url).await.and_then(|body| sites::parse(cfg, site, &body)) {
+    match net::get_text(&engine.client, &engine.store, &url).await.and_then(|body| {
+        sites::take_hidden();
+        let parsed = sites::parse(cfg, site, &body);
+        // parse is synchronous: what it hid was counted on this thread.
+        for (sum, n) in cursor.hidden.iter_mut().zip(sites::take_hidden()) {
+            *sum += n;
+        }
+        parsed
+    }) {
         Ok((mut slides, count)) => {
             let limit = site.page_limit();
             cursor.page += 1;

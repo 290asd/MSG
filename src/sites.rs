@@ -139,8 +139,43 @@ impl Config {
 
     pub fn accepts(&self, file_url: &str, rating: Option<&str>, tags: &str) -> Option<MediaType> {
         let kind = MediaType::from_path(file_url);
-        (self.allows_media(kind) && rating.is_none_or(|r| self.allows_rating(r)) && !self.is_blacklisted(tags)).then_some(kind)
+        // Counted for the empty result's reason (Hidden): the first filter that stops the post.
+        let reason = if !self.allows_media(kind) {
+            2
+        } else if !rating.is_none_or(|r| self.allows_rating(r)) {
+            1
+        } else if self.is_blacklisted(tags) {
+            0
+        } else {
+            return Some(kind);
+        };
+        HIDDEN.with(|h| h.set({
+            let mut n = h.get();
+            n[reason] += 1;
+            n
+        }));
+        None
     }
+}
+
+thread_local! {
+    /// What `Config::accepts` turned away on this thread: [blacklist, rating, media type]. Parsing is synchronous,
+    /// so `parse` reads it around one page.
+    static HIDDEN: std::cell::Cell<[usize; 3]> = const { std::cell::Cell::new([0; 3]) };
+}
+
+/// How many posts the filters hid: [blacklist, rating, media type].
+pub type Hidden = [usize; 3];
+
+/// "hidden: 38 by the blacklist, 12 by rating": why a search that found posts shows none (empty when nothing was hidden).
+pub fn hidden_reason(h: Hidden) -> String {
+    let parts: Vec<String> = [(h[0], "the blacklist"), (h[1], "rating"), (h[2], "media type")].iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} by {what}")).collect();
+    if parts.is_empty() { String::new() } else { format!("hidden: {}", parts.join(", ")) }
+}
+
+/// Reads and clears what `accepts` hid on this thread.
+pub fn take_hidden() -> Hidden {
+    HIDDEN.with(|h| h.replace([0; 3]))
 }
 
 /// One site's place in a search: how many pages are read and whether the results have run out.
@@ -154,6 +189,8 @@ pub struct Cursor {
     pub query: Option<String>,
     /// Hydrus: all the file ids the search found, read a page at a time.
     pub ids: Option<Vec<u64>>,
+    /// What the filters hid from this site so far (Hidden).
+    pub hidden: Hidden,
 }
 
 #[derive(Clone, Debug)]
@@ -165,7 +202,7 @@ pub struct Pool {
 
 impl Cursor {
     pub fn new(site: Site) -> Cursor {
-        Cursor { site, page: 0, exhausted: false, pool: None, query: None, ids: None }
+        Cursor { site, page: 0, exhausted: false, pool: None, query: None, ids: None, hidden: [0; 3] }
     }
 }
 
@@ -619,6 +656,22 @@ mod tests {
 
     fn config() -> Config {
         Config { images: true, gifs: true, videos: true, blacklist: ["bad".to_string()].into(), ..Default::default() }
+    }
+
+    #[test]
+    fn hidden_posts_are_counted_by_reason() {
+        let c = Config { videos: false, safe: true, ..config() };
+        take_hidden();
+        assert!(c.accepts("a.jpg", Some("s"), "bad x").is_none());
+        assert!(c.accepts("a.jpg", Some("e"), "x").is_none());
+        assert!(c.accepts("a.webm", Some("s"), "x").is_none());
+        assert!(c.accepts("a.jpg", Some("s"), "bad").is_none());
+        assert!(c.accepts("a.jpg", Some("s"), "x").is_some());
+        let h = take_hidden();
+        assert_eq!(h, [2, 1, 1]);
+        assert_eq!(hidden_reason(h), "hidden: 2 by the blacklist, 1 by rating, 1 by media type");
+        assert_eq!(hidden_reason([0; 3]), "");
+        assert_eq!(take_hidden(), [0; 3]);
     }
 
     #[test]

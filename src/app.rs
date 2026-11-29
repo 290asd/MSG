@@ -973,17 +973,20 @@ impl App {
                     if let Some(tag) = &search.home {
                         hydrus::remember(&self.engine, tag, search.slides[search.slides.len() - added..].to_vec());
                     }
-                    let empty = search.slides.is_empty() && !search.has_more();
+                    let gave_up = search.dry >= session::DRY_PAGES;
                     // A page that brought nothing (a front page's Hydrus part failed or was all seen) goes on at once:
                     // otherwise only scrolling the mosaic asks for more, and an empty mosaic said "No posts".
-                    if added == 0 {
+                    if added == 0 && !gave_up {
                         search.load_more(&self.engine, self.tx.clone());
                     }
+                    let empty = (search.slides.is_empty() && !search.loading && (gave_up || !search.has_more())).then(|| sites::hidden_reason(search.hidden()));
                     for w in warnings {
                         self.notice(w);
                     }
-                    if empty {
-                        self.notice("No results.");
+                    match empty.as_deref() {
+                        Some("") => self.notice("No results."),
+                        Some(why) => self.notice(format!("No results: {why}. Filtering is in Settings.")),
+                        None => {}
                     }
                 }
                 Msg::Notice(text) => self.notice(text),
