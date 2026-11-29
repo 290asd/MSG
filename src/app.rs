@@ -1266,6 +1266,18 @@ impl App {
         self.notice("Shuffled.");
     }
 
+    /// Beta (114): the window out of sight at once, the slideshow stopped and the sound off (the speaker button turns
+    /// it on again).
+    fn panic(&mut self, ctx: &egui::Context) {
+        self.playing = false;
+        self.set("videoMuted", json!(true));
+        if let Some(player) = &self.video {
+            player.set_paused(true);
+            player.set_volume(self.number("videoVolume"), true);
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+    }
+
     /// Beta (36): + and − step through the usual tempos, and the new one is shown for a moment.
     fn change_tempo(&mut self, slower: bool) {
         const STEPS: [f64; 19] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 20.0, 25.0, 30.0, 45.0, 60.0, 90.0, 120.0, 300.0, 600.0];
@@ -1441,6 +1453,7 @@ impl App {
             "slower" | "faster" if !self.covered() => self.change_tempo(action == "slower"),
             "copyLink" if !self.covered() => self.copy_link(ctx),
             "showInFolder" if !self.covered() => self.show_in_folder(),
+            "panic" => self.panic(ctx),
             // Esc: the screen before; with none left, out of fullscreen.
             "back"
                 if !self.go_back() && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) => {
