@@ -20,7 +20,7 @@ const TILE_RADIUS: u8 = 8;
 /// Settings › Beta: what is being tried out (CLAUDE.md, "Tiekartta ja beta"). Each one is off until turned on, and
 /// they are grouped like the settings, in the settings' order: (group, key, label).
 const BETA: &[(&str, &str, &str)] = &[
-    ("Appearance", "betaColors", "Your own accent colour, and OLED black for the dark look"),
+    ("Appearance", "betaColors", "Your own accent colour, on any theme"),
     ("Appearance", "betaUiScale", "Interface size: the slider below, and Ctrl + / Ctrl − are kept for the next start"),
     ("Home", "betaFollowImport", "Follow many at once: paste a list of artists or tags (Home › Following)"),
     ("Home", "betaHotDays", "Hottest of earlier days, weeks …: ◀ and ▶ by the Hottest switch"),
@@ -886,9 +886,6 @@ impl App {
                     if own || picked {
                         let hex = if own { String::new() } else { format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]) };
                         self.set("accentColor", json!(hex));
-                        self.apply_theme(&ctx);
-                    }
-                    if self.check(ui, "oledBlack", "OLED black: the dark look all black") {
                         self.apply_theme(&ctx);
                     }
                 }

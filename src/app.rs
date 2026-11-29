@@ -699,12 +699,9 @@ impl App {
         if let Some(name) = theme::renamed(&self.text("themeName")) {
             self.set("themeName", json!(name));
         }
-        // Beta (118): the accent colour and OLED black on top of the theme.
-        let custom = match self.flag("betaColors") {
-            true => theme::Custom { accent: theme::hex_color(&self.text("accentColor")), oled: self.flag("oledBlack") },
-            false => theme::Custom::default(),
-        };
-        let has_light = theme::set_theme(ctx, &self.text("themeName"), custom);
+        // Beta (118): another accent colour on the theme.
+        let accent = self.flag("betaColors").then(|| theme::hex_color(&self.text("accentColor"))).flatten();
+        let has_light = theme::set_theme(ctx, &self.text("themeName"), accent);
         ctx.set_theme(match self.text("appTheme").as_str() {
             _ if !has_light => egui::ThemePreference::Dark,
             "light" => egui::ThemePreference::Light,

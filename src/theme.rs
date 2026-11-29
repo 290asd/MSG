@@ -151,6 +151,27 @@ pub const NAVY: Tokens = Tokens {
     gloss: 0,
 };
 
+/// OLED: MSG's coral on all black, the picture's glow behind everything covered too, for screens whose black is off.
+pub const OLED: Tokens = Tokens {
+    base: Color32::BLACK,
+    surface: Color32::from_rgb(0x0e, 0x0e, 0x10),
+    raised: Color32::from_rgb(0x18, 0x18, 0x1b),
+    top: Color32::from_rgb(0x2a, 0x2a, 0x2f),
+    text: DARK.text,
+    text2: DARK.text2,
+    muted: DARK.muted,
+    accent: DARK.accent,
+    apricot: DARK.apricot,
+    lavender: DARK.lavender,
+    hairline: alpha(255, 255, 255, 22),
+    control: alpha(255, 255, 255, 14),
+    hover: alpha(255, 255, 255, 28),
+    press: DARK.press,
+    glass: alpha(0, 0, 0, 215),
+    ambient: alpha(0, 0, 0, 255),
+    gloss: 0,
+};
+
 /// Sky: sky blue, aqua and grass green, clear glass with a shine.
 pub const SKY_LIGHT: Tokens = Tokens {
     base: Color32::from_rgb(0xdc, 0xec, 0xf7),
@@ -193,7 +214,8 @@ pub const SKY_DARK: Tokens = Tokens {
 };
 
 /// The themes: (setting, name, dark, light). A theme without a light look has `None`.
-pub const THEMES: [(&str, &str, &Tokens, Option<&Tokens>); 3] = [("msg", "MSG", &DARK, Some(&LIGHT)), ("navy", "Navy", &NAVY, None), ("sky", "Sky", &SKY_DARK, Some(&SKY_LIGHT))];
+pub const THEMES: [(&str, &str, &Tokens, Option<&Tokens>); 4] =
+    [("msg", "MSG", &DARK, Some(&LIGHT)), ("navy", "Navy", &NAVY, None), ("sky", "Sky", &SKY_DARK, Some(&SKY_LIGHT)), ("oled", "OLED", &OLED, None)];
 
 /// A theme saved under the name it had before (until 29.11.2026), by its name now.
 pub fn renamed(name: &str) -> Option<&'static str> {
@@ -220,26 +242,12 @@ pub fn tok(ctx: &egui::Context) -> &'static Tokens {
     }
 }
 
-/// Beta (118): the look on top of the theme: another accent colour, and all black under the dark look.
-#[derive(Clone, Copy, Default)]
-pub struct Custom {
-    pub accent: Option<Color32>,
-    pub oled: bool,
-}
-
-fn customized(t: &Tokens, custom: Custom, dark: bool) -> Tokens {
+/// Beta (118): the theme with another accent colour.
+fn customized(t: &Tokens, accent: Option<Color32>) -> Tokens {
     let mut t = *t;
-    if let Some(a) = custom.accent {
+    if let Some(a) = accent {
         t.accent = a;
         t.press = Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), 60);
-    }
-    if custom.oled && dark {
-        t.base = Color32::BLACK;
-        t.surface = Color32::from_gray(0x0e);
-        t.raised = Color32::from_gray(0x18);
-        t.top = Color32::from_gray(0x2a);
-        t.glass = Color32::from_black_alpha(200);
-        t.ambient = Color32::BLACK;
     }
     t
 }
@@ -251,11 +259,11 @@ pub fn hex_color(text: &str) -> Option<Color32> {
     (hex.len() == 6).then(|| Some(Color32::from_rgb(part(0)?, part(2)?, part(4)?))).flatten()
 }
 
-/// Takes the theme into use (unknown: MSG), with `custom` on top. Returns whether it has a light look.
-pub fn set_theme(ctx: &egui::Context, name: &str, custom: Custom) -> bool {
+/// Takes the theme into use (unknown: MSG), with another `accent` (beta 118). Returns whether it has a light look.
+pub fn set_theme(ctx: &egui::Context, name: &str, accent: Option<Color32>) -> bool {
     let n = THEMES.iter().position(|th| th.0 == name).unwrap_or(0);
     let (_, _, dark, light) = THEMES[n];
-    let (dark, light) = (customized(dark, custom, true), light.map(|l| customized(l, custom, false)));
+    let (dark, light) = (customized(dark, accent), light.map(|l| customized(l, accent)));
     ctx.set_visuals_of(Theme::Dark, visuals(&dark, true));
     ctx.set_visuals_of(Theme::Light, light.as_ref().map_or_else(|| visuals(&dark, true), |l| visuals(l, false)));
     IN_USE.store(Box::into_raw(Box::new((dark, light))), Ordering::Release);
@@ -391,7 +399,7 @@ pub fn paint_title_bar(window: isize, t: &Tokens, dark: bool) {
 /// The fonts and the styles of both themes. Once, at the start.
 pub fn install(ctx: &egui::Context) {
     ctx.set_fonts(fonts());
-    set_theme(ctx, "msg", Custom::default());
+    set_theme(ctx, "msg", None);
     ctx.all_styles_mut(|style| {
         style.text_styles = [
             (TextStyle::Small, FontId::proportional(11.0)),
@@ -707,8 +715,9 @@ mod tests {
     fn own_colours_on_top_of_the_theme() {
         assert_eq!(hex_color("#3cb371"), Some(Color32::from_rgb(0x3c, 0xb3, 0x71)));
         assert_eq!((hex_color("3CB371"), hex_color(""), hex_color("#12345"), hex_color("#zz0000")), (Some(Color32::from_rgb(0x3c, 0xb3, 0x71)), None, None, None));
-        let custom = Custom { accent: hex_color("#3cb371"), oled: true };
-        let (dark, light) = (customized(&DARK, custom, true), customized(&LIGHT, custom, false));
-        assert_eq!((dark.accent, dark.base, light.base), (Color32::from_rgb(0x3c, 0xb3, 0x71), Color32::BLACK, LIGHT.base));
+        let green = hex_color("#3cb371");
+        let (dark, light) = (customized(&DARK, green), customized(&LIGHT, green));
+        assert_eq!((dark.accent, light.accent, dark.base), (Color32::from_rgb(0x3c, 0xb3, 0x71), Color32::from_rgb(0x3c, 0xb3, 0x71), DARK.base));
+        assert_eq!((OLED.base, customized(&OLED, None).accent), (Color32::BLACK, DARK.accent));
     }
 }
