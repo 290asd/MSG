@@ -15,7 +15,7 @@ pub struct Action {
     pub defaults: &'static [u32],
 }
 
-pub const ACTIONS: [Action; 19] = [
+pub const ACTIONS: [Action; 21] = [
     Action { id: "previous", label: "Previous", defaults: &[37, 65] },
     Action { id: "next", label: "Next", defaults: &[39, 68] },
     Action { id: "back10", label: "Back 10", defaults: &[87] },
@@ -36,6 +36,8 @@ pub const ACTIONS: [Action; 19] = [
     Action { id: "shuffle", label: "Shuffle the list", defaults: &[88] },
     Action { id: "slower", label: "More seconds a slide", defaults: &[187] },
     Action { id: "faster", label: "Fewer seconds a slide", defaults: &[189] },
+    Action { id: "copyLink", label: "Copy the post's link", defaults: &[67] },
+    Action { id: "showInFolder", label: "Show the file in its folder", defaults: &[79] },
 ];
 
 /// The Settings › Beta switch an action belongs to: without it the action isn't listed and its key does nothing.
@@ -43,6 +45,7 @@ pub fn beta_of(id: &str) -> Option<&'static str> {
     match id {
         "shuffle" => Some("betaShuffle"),
         "slower" | "faster" => Some("betaTempoKeys"),
+        "copyLink" | "showInFolder" => Some("betaFileActions"),
         _ => None,
     }
 }

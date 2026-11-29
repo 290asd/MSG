@@ -50,6 +50,8 @@ pub mod icon {
     pub const INFO: char = '\u{e0f9}';
     pub const BETA: char = '\u{e0d5}';
     pub const SHUFFLE: char = '\u{e15e}';
+    pub const LINK: char = '\u{e102}';
+    pub const FOLDER: char = '\u{e247}';
 }
 
 /// The colours of a theme.

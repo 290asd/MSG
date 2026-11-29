@@ -1214,6 +1214,34 @@ impl App {
         self.notice(format!("{secs} s a slide"));
     }
 
+    /// Beta (63): the post's page to the clipboard (of your own files, the file).
+    fn copy_link(&mut self, ctx: &egui::Context) {
+        let Some(slide) = self.current() else { return };
+        let link = if slide.viewable_website_post_url.is_empty() { slide.file_url } else { slide.viewable_website_post_url };
+        ctx.copy_text(link);
+        self.notice("Link copied.");
+    }
+
+    /// Beta (64): Explorer with the slide's file selected: your own file, an offline copy or a download.
+    fn show_in_folder(&mut self) {
+        let Some(slide) = self.current() else { return };
+        let shown = self.copies_or(&slide.file_url);
+        let path = if super::net::web_url(&shown).is_none() {
+            std::path::PathBuf::from(shown)
+        } else {
+            match super::files::download_path(&self.store, &format!("downloads/{}", super::files::safe_file_name(&slide.file_url))) {
+                Ok(path) => path,
+                Err(e) => return self.notice(e),
+            }
+        };
+        if !path.exists() {
+            return self.notice("It isn't on this computer yet: download it first.");
+        }
+        use std::os::windows::process::CommandExt;
+        // Explorer reads its own command line: the path in quotes after the comma.
+        let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn();
+    }
+
     /// Right click: the slide's whole picture to the clipboard, fetched again (the shown one is on the GPU).
     pub fn copy_picture(&self, slide: &Slide) {
         if slide.media_type == MediaType::Video {
@@ -1342,9 +1370,11 @@ impl App {
                 self.go_back();
             }
             "openReadingList" => self.open_reading(),
-            // Beta: shuffling (also on the mosaic) and the tempo.
+            // Beta: shuffling (also on the mosaic), the tempo, the post's link and its file.
             "shuffle" if !self.covered() || self.on_mosaic() => self.shuffle(),
             "slower" | "faster" if !self.covered() => self.change_tempo(action == "slower"),
+            "copyLink" if !self.covered() => self.copy_link(ctx),
+            "showInFolder" if !self.covered() => self.show_in_folder(),
             // Esc: the screen before; with none left, out of fullscreen.
             "back"
                 if !self.go_back() && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) => {
@@ -2178,6 +2208,14 @@ impl App {
             }
             if theme::icon_button(ui, icon::POST, "Open the post in the browser", false).clicked() {
                 self.open_source();
+            }
+            if self.flag("betaFileActions") {
+                if theme::icon_button(ui, icon::LINK, "Copy the post's link", false).clicked() {
+                    self.copy_link(&ui.ctx().clone());
+                }
+                if theme::icon_button(ui, icon::FOLDER, "Show the file in its folder", false).clicked() {
+                    self.show_in_folder();
+                }
             }
             if self.flag("betaShuffle") && theme::icon_button(ui, icon::SHUFFLE, "Shuffle the rest of the list", false).clicked() {
                 self.shuffle();
