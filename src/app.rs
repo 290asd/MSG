@@ -1322,6 +1322,10 @@ impl App {
             }
             let name = downloads::download_name(&self.store, &slide, self.pool_name().as_deref());
             self.downloader.download_one(&slide.file_url, &slide.tags, &name);
+            // Beta (88): what is worth keeping is a favorite too.
+            if self.flag("betaDownloadFaves") && !self.fav.contains(&slide) {
+                self.toggle_favorite_of(slide);
+            }
         }
     }
 
