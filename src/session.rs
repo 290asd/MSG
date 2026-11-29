@@ -31,6 +31,7 @@ impl Engine {
 pub fn config(store: &Store) -> Config {
     let flag = |key: &str| store.flag(key);
     let text = |key: &str| store.string(key).unwrap_or_default();
+    let (blacklist, blacklist_rules) = sites::blacklist(&text("blacklist"), flag("betaBlacklistLines"));
     Config {
         images: flag("includeImages"),
         gifs: flag("includeGifs"),
@@ -38,7 +39,8 @@ pub fn config(store: &Store) -> Config {
         explicit: flag("includeExplicit"),
         questionable: flag("includeQuestionable"),
         safe: flag("includeSafe"),
-        blacklist: text("blacklist").split_whitespace().map(String::from).collect(),
+        blacklist,
+        blacklist_rules,
         derpibooru_key: text("derpibooruApiKey"),
         tantabus_key: text("tantabusApiKey"),
         gelbooru_user: text("gelbUserId"),

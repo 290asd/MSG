@@ -25,6 +25,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Home", "betaThrowback", "Throwback: the front page mosaic starts with favorites posted on this day in earlier years, or one old favorite"),
     ("Search", "betaSimilar", "Similar posts in a post's links (e621)"),
     ("Filtering", "betaBlurExplicit", "Blur explicit posts in mosaics until the pointer is over them"),
+    ("Filtering", "betaBlacklistLines", "Blacklist as on e621: a line hides a post when all of it matches, with -tag, ~tag, rating:, type: and score:"),
     ("Slideshow", "betaShuffle", "Shuffle any list, from a hotkey or the side panel"),
     ("Slideshow", "betaTempoKeys", "+ and − change the seconds a slide"),
     ("Slideshow", "betaFileActions", "Copy the post's link and show the file in its folder, from hotkeys or the side panel"),
@@ -509,7 +510,9 @@ impl App {
             }
         });
         theme::note(ui, "Applies to the next search. None of the ratings on: no rating filter.");
-        theme::group(ui, "Blacklist (tags, separated by spaces or lines)", |ui| {
+        let lines = self.flag("betaBlacklistLines");
+        let title = if lines { "Blacklist (a line each: a tag, or tags that all have to match)" } else { "Blacklist (tags, separated by spaces or lines)" };
+        theme::group(ui, title, |ui| {
             let mut text = self.text("blacklist");
             ui.add_space(theme::S2);
             if ui.add(egui::TextEdit::multiline(&mut text).desired_width(f32::INFINITY).desired_rows(5)).changed() {
@@ -517,6 +520,10 @@ impl App {
             }
             ui.add_space(theme::S2);
         });
+        if lines {
+            theme::note(ui, "As on e621: a line hides a post when all of it matches, so put tags that should hide on their own on lines of their own. \
+                -tag: unless it has the tag. ~a ~b: one of them. Also rating:e, type:webm and score:<0 (or >, <=, >=, a number).");
+        }
     }
 
     fn tab_hotkeys(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {

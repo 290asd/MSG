@@ -217,6 +217,7 @@ fn unfiltered(store: &Store) -> Config {
     (cfg.images, cfg.gifs, cfg.videos) = (true, true, true);
     (cfg.explicit, cfg.questionable, cfg.safe) = (false, false, false);
     cfg.blacklist.clear();
+    cfg.blacklist_rules.clear();
     cfg
 }
 

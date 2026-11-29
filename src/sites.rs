@@ -100,7 +100,10 @@ pub struct Config {
     pub explicit: bool,
     pub questionable: bool,
     pub safe: bool,
+    /// The tags that hide a post on their own.
     pub blacklist: HashSet<String>,
+    /// Beta (65): the blacklist's other lines, read as e621 reads them.
+    pub blacklist_rules: Vec<Rule>,
     pub derpibooru_key: String,
     pub tantabus_key: String,
     pub gelbooru_user: String,
@@ -133,18 +136,24 @@ impl Config {
         }
     }
 
-    pub fn is_blacklisted(&self, tags: &str) -> bool {
-        tags.split_whitespace().any(|t| self.blacklist.contains(t))
+    /// A post of your own folders, which have only tags and a file.
+    pub fn is_blacklisted(&self, tags: &str, file: &str) -> bool {
+        self.hides(tags, None, file, None)
     }
 
-    pub fn accepts(&self, file_url: &str, rating: Option<&str>, tags: &str) -> Option<MediaType> {
+    /// The blacklist: one of its tags, or a line (beta) all of which matches.
+    fn hides(&self, tags: &str, rating: Option<&str>, file: &str, score: Option<i64>) -> bool {
+        tags.split_whitespace().any(|t| self.blacklist.contains(t)) || self.blacklist_rules.iter().any(|r| r.matches(tags, rating, file, score))
+    }
+
+    pub fn accepts(&self, file_url: &str, rating: Option<&str>, tags: &str, score: Option<i64>) -> Option<MediaType> {
         let kind = MediaType::from_path(file_url);
         // Counted for the empty result's reason (Hidden): the first filter that stops the post.
         let reason = if !self.allows_media(kind) {
             2
         } else if !rating.is_none_or(|r| self.allows_rating(r)) {
             1
-        } else if self.is_blacklisted(tags) {
+        } else if self.hides(tags, rating, file_url, score) {
             0
         } else {
             return Some(kind);
@@ -156,6 +165,101 @@ impl Config {
         }));
         None
     }
+}
+
+/// Beta (65): a blacklist line as e621 reads it. It hides a post when all its plain terms match, none of its `-`
+/// terms do, and one of its `~` terms does (when it has any).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rule {
+    all: Vec<Term>,
+    none: Vec<Term>,
+    any: Vec<Term>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Term {
+    Tag(String),
+    /// rating:e (the first letter).
+    Rating(char),
+    /// type:webm (the file's ending).
+    Type(String),
+    /// score:<0, score:>=10, score:5 as the scores it covers, both ends in.
+    Score(i64, i64),
+}
+
+impl Term {
+    fn parse(word: &str) -> Option<Term> {
+        let number = |n: &str| n.parse::<i64>().ok();
+        Some(match word.split_once(':') {
+            Some(("rating", r)) => Term::Rating(r.chars().next()?),
+            Some(("type", t)) if !t.is_empty() => Term::Type(t.into()),
+            Some(("score", s)) => {
+                let (low, high) = if let Some(n) = s.strip_prefix("<=") {
+                    (i64::MIN, number(n)?)
+                } else if let Some(n) = s.strip_prefix(">=") {
+                    (number(n)?, i64::MAX)
+                } else if let Some(n) = s.strip_prefix('<') {
+                    (i64::MIN, number(n)? - 1)
+                } else if let Some(n) = s.strip_prefix('>') {
+                    (number(n)? + 1, i64::MAX)
+                } else {
+                    (number(s)?, number(s)?)
+                };
+                Term::Score(low, high)
+            }
+            _ if !word.is_empty() => Term::Tag(word.into()),
+            _ => return None,
+        })
+    }
+
+    fn matches(&self, tags: &str, rating: Option<&str>, file: &str, score: Option<i64>) -> bool {
+        match self {
+            Term::Tag(tag) => tags.split_whitespace().any(|t| t.eq_ignore_ascii_case(tag)),
+            Term::Rating(r) => rating.and_then(|x| x.chars().next()).is_some_and(|x| x.eq_ignore_ascii_case(r)),
+            Term::Type(ext) => file.split(['?', '#']).next().unwrap_or("").rsplit('.').next().is_some_and(|e| e.eq_ignore_ascii_case(ext)),
+            Term::Score(low, high) => score.is_some_and(|s| (*low..=*high).contains(&s)),
+        }
+    }
+}
+
+impl Rule {
+    fn matches(&self, tags: &str, rating: Option<&str>, file: &str, score: Option<i64>) -> bool {
+        let hit = |t: &Term| t.matches(tags, rating, file, score);
+        self.all.iter().all(hit) && !self.none.iter().any(hit) && (self.any.is_empty() || self.any.iter().any(hit))
+    }
+}
+
+/// The blacklist from its text: a tag a line on its own hides a post as before, and with `lines` (beta) any other
+/// line is a rule of all its words. Without it every word is a tag of its own. A line of only `-` terms hides nothing.
+pub fn blacklist(text: &str, lines: bool) -> (HashSet<String>, Vec<Rule>) {
+    if !lines {
+        return (text.split_whitespace().map(String::from).collect(), vec![]);
+    }
+    let (mut tags, mut rules) = (HashSet::new(), vec![]);
+    for line in text.lines().map(str::to_lowercase) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if let [word] = words[..] {
+            if matches!(Term::parse(word), Some(Term::Tag(_))) && !word.starts_with(['-', '~']) {
+                tags.insert(word.to_string());
+                continue;
+            }
+        }
+        let mut rule = Rule::default();
+        for word in words {
+            let (list, word) = match word.strip_prefix('-') {
+                Some(w) => (&mut rule.none, w),
+                None => match word.strip_prefix('~') {
+                    Some(w) => (&mut rule.any, w),
+                    None => (&mut rule.all, word),
+                },
+            };
+            list.extend(Term::parse(word));
+        }
+        if !rule.all.is_empty() || !rule.any.is_empty() {
+            rules.push(rule);
+        }
+    }
+    (tags, rules)
 }
 
 thread_local! {
@@ -502,7 +606,8 @@ fn e621(c: &Config, post: &Value) -> Option<Slide> {
     };
     let groups = post.get("tags")?.as_object().cloned();
     let tags = e621_tags(post);
-    let kind = c.accepts(&url, post.get("rating").and_then(Value::as_str), &tags)?;
+    let score = post.get("score").map(|s| num_of(s, "total")).filter(|n| *n != 0).unwrap_or_else(|| num_of(post, "score"));
+    let kind = c.accepts(&url, post.get("rating").and_then(Value::as_str), &tags, Some(score))?;
     Some(Slide {
         explicit: post.get("rating").and_then(Value::as_str).is_some_and(|r| r.starts_with('e')),
         site_id: "E621".into(),
@@ -512,7 +617,7 @@ fn e621(c: &Config, post: &Value) -> Option<Slide> {
         width: num_of(file, "width"),
         height: num_of(file, "height"),
         date: iso_date(str_of(post, "created_at").unwrap_or("")),
-        score: post.get("score").map(|s| num_of(s, "total")).filter(|n| *n != 0).unwrap_or_else(|| num_of(post, "score")),
+        score,
         media_type: kind,
         md5,
         tags,
@@ -532,7 +637,7 @@ fn danbooru(c: &Config, post: &Value) -> Option<Slide> {
     let file = absolute(base, str_of(post, "file_url")?);
     let preview = absolute(base, str_of(post, "preview_file_url").unwrap_or(&file));
     let tags = str_of(post, "tag_string").unwrap_or("").to_string();
-    let kind = c.accepts(&file, post.get("rating").and_then(Value::as_str), &tags)?;
+    let kind = c.accepts(&file, post.get("rating").and_then(Value::as_str), &tags, Some(num_of(post, "score")))?;
     let mut groups = Map::new();
     for category in ["artist", "copyright", "character", "general", "meta"] {
         let words = str_of(post, &format!("tag_string_{category}")).unwrap_or("").split(' ').filter(|w| !w.is_empty()).map(|w| Value::String(w.into())).collect();
@@ -565,7 +670,7 @@ fn danbooru(c: &Config, post: &Value) -> Option<Slide> {
 fn moebooru(c: &Config, site: Site, post: &Value) -> Option<Slide> {
     let file = str_of(post, "file_url")?.to_string();
     let tags = str_of(post, "tags").unwrap_or("").to_string();
-    let kind = c.accepts(&file, post.get("rating").and_then(Value::as_str), &tags)?;
+    let kind = c.accepts(&file, post.get("rating").and_then(Value::as_str), &tags, Some(num_of(post, "score")))?;
     let id = post.get("id")?.clone();
     let created = post.get("created_at");
     let seconds = created.and_then(|v| v.get("s")).or(created).map(id_text).unwrap_or_default();
@@ -595,7 +700,7 @@ fn philomena(c: &Config, site: Site, post: &Value) -> Option<Slide> {
     let tags = tag_list.iter().map(|t| t.replace(' ', "_")).collect::<Vec<_>>().join(" ");
     let has = |t: &str| tag_list.contains(&t);
     let rating = if has("explicit") { "e" } else if has("suggestive") || has("questionable") { "q" } else { "s" };
-    let kind = c.accepts(&full, Some(rating), &tags)?;
+    let kind = c.accepts(&full, Some(rating), &tags, Some(num_of(post, "score")))?;
     let id = post.get("id")?.clone();
     Some(Slide {
         explicit: rating == "e",
@@ -672,7 +777,7 @@ fn dapi_post(c: &Config, site: Site, field: &dyn Fn(&str) -> String) -> Option<S
     }
     let tags = field("tags");
     let tags = tags.trim().to_string();
-    let kind = c.accepts(&file, Some(&field("rating")), &tags)?;
+    let kind = c.accepts(&file, Some(&field("rating")), &tags, field("score").parse().ok())?;
     let id = field("id");
     let fix = |u: &str| if let Some(rest) = u.strip_prefix("//") { format!("https://{rest}") } else { u.to_string() };
     let view = format!("{}/index.php?page=post&s=view&id={id}", site.url());
@@ -740,14 +845,33 @@ mod tests {
     }
 
     #[test]
+    fn blacklist_lines_as_on_e621() {
+        // Off: every word hides on its own, as before.
+        let (tags, rules) = blacklist("a b\nc", false);
+        assert_eq!((tags.len(), rules.len()), (3, 0));
+        let text = "Gore\nferal solo -male\n~fox ~wolf rating:e\ntype:webm score:<0\nscore:>=100 -favorite\n-just_not";
+        let (tags, rules) = blacklist(text, true);
+        assert_eq!((tags.into_iter().collect::<Vec<_>>(), rules.len()), (vec!["gore".to_string()], 4));
+        let c = Config { blacklist: blacklist(text, true).0, blacklist_rules: rules, ..config() };
+        let hidden = |tags: &str, rating: &str, file: &str, score: i64| c.accepts(file, Some(rating), tags, Some(score)).is_none();
+        assert!(hidden("gore x", "s", "a.jpg", 5));
+        assert!(hidden("feral solo", "s", "a.jpg", 5) && !hidden("feral solo male", "s", "a.jpg", 5) && !hidden("feral", "s", "a.jpg", 5));
+        assert!(hidden("wolf", "e", "a.png", 5) && !hidden("wolf", "s", "a.png", 5) && !hidden("cat", "e", "a.png", 5));
+        assert!(hidden("x", "s", "https://x/a.webm?1", -2) && !hidden("x", "s", "a.webm", 0) && !hidden("x", "s", "a.mp4", -2));
+        assert!(hidden("x", "s", "a.jpg", 100) && !hidden("x", "s", "a.jpg", 99) && !hidden("x favorite", "s", "a.jpg", 100));
+        // A line of only exceptions hides nothing; your own files have no score.
+        assert!(!hidden("anything", "s", "a.jpg", 5) && !c.is_blacklisted("x", "a.jpg"));
+    }
+
+    #[test]
     fn hidden_posts_are_counted_by_reason() {
         let c = Config { videos: false, safe: true, ..config() };
         take_hidden();
-        assert!(c.accepts("a.jpg", Some("s"), "bad x").is_none());
-        assert!(c.accepts("a.jpg", Some("e"), "x").is_none());
-        assert!(c.accepts("a.webm", Some("s"), "x").is_none());
-        assert!(c.accepts("a.jpg", Some("s"), "bad").is_none());
-        assert!(c.accepts("a.jpg", Some("s"), "x").is_some());
+        assert!(c.accepts("a.jpg", Some("s"), "bad x", None).is_none());
+        assert!(c.accepts("a.jpg", Some("e"), "x", None).is_none());
+        assert!(c.accepts("a.webm", Some("s"), "x", None).is_none());
+        assert!(c.accepts("a.jpg", Some("s"), "bad", None).is_none());
+        assert!(c.accepts("a.jpg", Some("s"), "x", None).is_some());
         let h = take_hidden();
         assert_eq!(h, [2, 1, 1]);
         assert_eq!(hidden_reason(h), "hidden: 2 by the blacklist, 1 by rating, 1 by media type");

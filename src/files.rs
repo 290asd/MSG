@@ -187,7 +187,7 @@ pub fn local_slides(store: &Store, cfg: &Config, search: &str) -> Vec<Slide> {
             tags = format!("{tags} {site_tags}");
         }
         let kind = MediaType::from_path(&file.abs);
-        if cfg.is_blacklisted(&tags) || !match kind {
+        if cfg.is_blacklisted(&tags, &file.abs) || !match kind {
             MediaType::Image => cfg.images,
             MediaType::Gif => cfg.gifs,
             _ => cfg.videos,

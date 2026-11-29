@@ -232,7 +232,7 @@ fn slide_of(cfg: &Config, base: &str, m: &Value) -> Option<Slide> {
         MediaType::Gif => "gif",
         _ => "png",
     };
-    cfg.accepts(&format!("x.{ext}"), rating.as_deref(), &tags)?;
+    cfg.accepts(&format!("x.{ext}"), rating.as_deref(), &tags, None)?;
     let urls: Vec<String> = m["known_urls"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|u| net::web_url(u).is_some()).map(String::from).collect();
     let post = urls.iter().find(|u| is_post_page(u)).cloned().unwrap_or_default();
     let imported = m["file_services"]["current"].as_object().into_iter().flatten().filter_map(|(_, s)| s["time_imported"].as_i64()).min();
