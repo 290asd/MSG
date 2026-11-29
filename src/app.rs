@@ -631,7 +631,7 @@ impl App {
     /// Puts a backup in place of the settings and favorites. The keys and this computer's own settings (where the
     /// backups go, their encryption, the keys' sealing) stay; the settings before it go into a backup first.
     pub fn restore(&mut self, ctx: &egui::Context, mut data: serde_json::Map<String, Value>) -> Result<std::path::PathBuf, String> {
-        let before = self.store.backup()?;
+        let before = self.store.backup_before_restore()?;
         {
             let mut current = self.store.data.lock().unwrap();
             for key in super::store::SECRETS.iter().chain(&["backupFolder", "backupEncrypt", "encryptKeys"]) {

@@ -182,6 +182,17 @@ impl Store {
     /// (the folder may be a cloud's), and keeps the newest `BACKUPS`. Encrypted (`backup_key`), each file gets
     /// ".enc" and the unencrypted lists beside them go. Fails with the folder and the reason.
     pub fn backup(&self) -> Result<PathBuf, String> {
+        self.write_backup(&backup_name(), true)
+    }
+
+    /// The settings as they were before a restore, under a name of their own: the copy being restored (often
+    /// today's) isn't written over, and the daily pruning leaves it be.
+    pub fn backup_before_restore(&self) -> Result<PathBuf, String> {
+        self.write_backup(&format!("settings-before-restore-{}.json", chrono::Local::now().format("%Y-%m-%d-%H%M%S")), false)
+    }
+
+    /// `daily`: also the lists, and the oldest daily copies go.
+    fn write_backup(&self, name: &str, daily: bool) -> Result<PathBuf, String> {
         let cipher = self.backup_key()?;
         let folder = self.backup_folder();
         let fail = |e: std::io::Error| format!("{} ({e})", folder.display());
@@ -199,8 +210,11 @@ impl Store {
             Some(key) => crate::secret::encrypt(&key, &bytes),
             None => bytes,
         };
-        let file = folder.join(format!("{}{end}", backup_name()));
+        let file = folder.join(format!("{name}{end}"));
         write(file.clone(), &pack(serde_json::to_vec(&data).unwrap_or_default())).map_err(fail)?;
+        if !daily {
+            return Ok(file);
+        }
         for (name, table) in lists_as_csv(&data) {
             write(folder.join(format!("{name}{end}")), &pack(table.into_bytes())).map_err(fail)?;
             let _ = std::fs::remove_file(folder.join(format!("{name}{other}")));
@@ -371,6 +385,10 @@ mod tests {
         assert!(json.contains("\"e621Login\":\"me\"") && !json.contains("backupKey"));
         let table = crate::secret::decrypt(&key, &std::fs::read(folder.join("favorites.csv.enc")).unwrap()).unwrap();
         assert!(String::from_utf8(table).unwrap().starts_with("\u{FEFF}site,post"));
+        // The copy before a restore doesn't write over today's.
+        let today = std::fs::read(&file).unwrap();
+        let before = store.backup_before_restore().unwrap();
+        assert!(before.file_name().unwrap().to_string_lossy().starts_with("settings-before-restore-") && std::fs::read(&file).unwrap() == today);
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }
