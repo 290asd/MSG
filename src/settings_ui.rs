@@ -22,6 +22,7 @@ const TILE_RADIUS: u8 = 8;
 const BETA: &[(&str, &str, &str)] = &[
     ("Home", "betaFollowImport", "Follow many at once: paste a list of artists or tags (Home › Following)"),
     ("Search", "betaSimilar", "Similar posts in a post's links (e621)"),
+    ("Slideshow", "betaShuffle", "Shuffle any list, from a hotkey or the side panel"),
 ];
 
 const TABS: [(Tab, char, &str); 11] = [
@@ -562,8 +563,9 @@ impl App {
                 }
             }
         }
+        let shown: Vec<_> = ACTIONS.iter().filter(|a| hotkeys::beta_of(a.id).is_none_or(|beta| self.flag(beta))).collect();
         theme::group(ui, "", |ui| {
-            for action in &ACTIONS {
+            for action in shown {
                 theme::row(ui, action.label, |ui| {
                     let codes = self.hotkeys.map[action.id].clone();
                     if ui.small_button("+").on_hover_text("Add a key").clicked() {
@@ -1030,7 +1032,8 @@ impl App {
         let generation = if favorites { self.fav_view } else { self.search.as_ref().map_or(0, |s| s.generation) };
         // The days are read again only when the list changes, not on every frame.
         let dates = self.flag("mosaicDates").then(|| {
-            let key = egui::Id::new(("mosaic days", self.mode as usize, generation, ratios.len()));
+            let shuffled = self.search.as_ref().filter(|_| !favorites).map_or(0, |s| s.shuffled);
+            let key = egui::Id::new(("mosaic days", self.mode as usize, generation, ratios.len(), shuffled));
             ui.ctx().data(|d| d.get_temp::<std::sync::Arc<(Vec<usize>, Vec<Option<chrono::NaiveDate>>)>>(key)).unwrap_or_else(|| {
                 let days: Vec<_> = self.list().iter().map(post_day).collect();
                 let dates = std::sync::Arc::new((day_starts(&days), days));

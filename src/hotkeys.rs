@@ -15,7 +15,7 @@ pub struct Action {
     pub defaults: &'static [u32],
 }
 
-pub const ACTIONS: [Action; 16] = [
+pub const ACTIONS: [Action; 17] = [
     Action { id: "previous", label: "Previous", defaults: &[37, 65] },
     Action { id: "next", label: "Next", defaults: &[39, 68] },
     Action { id: "back10", label: "Back 10", defaults: &[87] },
@@ -32,7 +32,17 @@ pub const ACTIONS: [Action; 16] = [
     Action { id: "home", label: "Front page", defaults: &[36] },
     Action { id: "openPools", label: "Saved pools", defaults: &[80] },
     Action { id: "openReadingList", label: "Reading list", defaults: &[78] },
+    // Beta (see beta_of).
+    Action { id: "shuffle", label: "Shuffle the list", defaults: &[88] },
 ];
+
+/// The Settings › Beta switch an action belongs to: without it the action isn't listed and its key does nothing.
+pub fn beta_of(id: &str) -> Option<&'static str> {
+    match id {
+        "shuffle" => Some("betaShuffle"),
+        _ => None,
+    }
+}
 
 const KEYS: [(Key, u32); 62] = [
     (Key::A, 65), (Key::B, 66), (Key::C, 67), (Key::D, 68), (Key::E, 69), (Key::F, 70), (Key::G, 71), (Key::H, 72),

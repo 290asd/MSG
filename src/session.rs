@@ -233,6 +233,8 @@ pub struct Search {
     pub home: Option<String>,
     /// Pages in a row that added nothing (all hidden or seen): the window reads on by itself only up to DRY_PAGES.
     pub dry: usize,
+    /// Beta (35): how many times the list was shuffled. Once it has been, each new page comes shuffled too.
+    pub shuffled: u32,
 }
 
 /// How many pages that add nothing are read on without the user scrolling: a blacklist that hides everything
@@ -256,6 +258,7 @@ impl Search {
             include_dupes: store.flag("includeDupes"),
             home: None,
             dry: 0,
+            shuffled: 0,
         }
     }
 
@@ -384,6 +387,10 @@ impl Search {
         }
         if !batch.owners.is_empty() {
             fresh = spread(fresh, &batch.owners);
+        }
+        if self.shuffled > 0 {
+            use rand::seq::SliceRandom;
+            fresh.shuffle(&mut rand::thread_rng());
         }
         let added = fresh.len();
         if added > 0 {

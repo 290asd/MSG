@@ -1175,6 +1175,34 @@ impl App {
         downloads::display_url(&self.copies, url)
     }
 
+    /// Beta (35): the rest of the list in a random order (on the mosaic all of it). A search's later pages come
+    /// shuffled too.
+    fn shuffle(&mut self) {
+        use rand::seq::SliceRandom;
+        let from = if self.on_mosaic() { 0 } else { self.idx() + 1 };
+        let list = match self.mode {
+            Mode::Slideshow => match self.search.as_mut() {
+                Some(search) => {
+                    search.shuffled += 1;
+                    &mut search.slides
+                }
+                None => return,
+            },
+            Mode::Favorites => {
+                self.fav_view += 1;
+                &mut self.fav.view
+            }
+        };
+        if from < list.len() {
+            list[from..].shuffle(&mut rand::thread_rng());
+        }
+        if from == 0 {
+            self.set_idx(0);
+            self.mosaic_seek = true;
+        }
+        self.notice("Shuffled.");
+    }
+
     /// Right click: the slide's whole picture to the clipboard, fetched again (the shown one is on the GPU).
     pub fn copy_picture(&self, slide: &Slide) {
         if slide.media_type == MediaType::Video {
@@ -1303,6 +1331,8 @@ impl App {
                 self.go_back();
             }
             "openReadingList" => self.open_reading(),
+            // Beta: shuffling, also on the mosaic.
+            "shuffle" if !self.covered() || self.on_mosaic() => self.shuffle(),
             // Esc: the screen before; with none left, out of fullscreen.
             "back"
                 if !self.go_back() && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) => {
@@ -1320,7 +1350,9 @@ impl App {
         let (events, wants_text) = (ctx.input(|i| i.events.clone()), ctx.egui_wants_keyboard_input());
         let mouse = !self.covered();
         for action in self.hotkeys.pressed(&events, wants_text, mouse) {
-            self.act(ctx, action);
+            if hotkeys::beta_of(action).is_none_or(|beta| self.flag(beta)) {
+                self.act(ctx, action);
+            }
         }
         // Fixed keys: Enter also plays and pauses, F11 is fullscreen, Esc and mouse back go back, 1–0 are the quick searches.
         for event in &events {
@@ -2134,6 +2166,9 @@ impl App {
             }
             if theme::icon_button(ui, icon::POST, "Open the post in the browser", false).clicked() {
                 self.open_source();
+            }
+            if self.flag("betaShuffle") && theme::icon_button(ui, icon::SHUFFLE, "Shuffle the rest of the list", false).clicked() {
+                self.shuffle();
             }
             if theme::icon_button(ui, icon::TAGS, "Keep this panel open beside the picture", self.show_tags).clicked() {
                 self.show_tags = !self.show_tags;
