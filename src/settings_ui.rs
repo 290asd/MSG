@@ -45,7 +45,8 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Slideshow", "betaFileActions", "Copy the post's link and show the file in its folder, from hotkeys or the side panel"),
     ("Sites & accounts", "betaPhilomena", "Furbooru, Manebooru and Ponybooru among the sites (Philomena sites like Derpibooru)"),
     ("Sites & accounts", "betaWallhaven", "Wallhaven among the sites: wallpapers, safe and sketchy ones (its search gives no tags, so the blacklist sees only the category)"),
-    ("Sites & accounts", "betaE926","e621 as e926: its safe-only twin, with the same accounts and favorites"),
+    ("Sites & accounts", "betaMirrors", "Other addresses for sites (mirrors), for a site that can't be reached at its own"),
+    ("Sites & accounts", "betaE926", "e621 as e926: its safe-only twin, with the same accounts and favorites"),
     ("Favorites", "betaDeleted", "Favorites deleted on e621: checked from Settings › Favorites, marked, and shown alone from the site menu"),
     ("Favorites", "betaCollections", "Collections: named lists of your favorites, from the side panel and the favorites' menu"),
     ("Favorites", "betaStats", "Your favorites in numbers (Settings › Favorites): the months and the commonest artists, characters, species and tags"),
@@ -986,6 +987,15 @@ impl App {
                     self.set("downloadTemplate", json!(text));
                 }
                 theme::note(ui, "Words: {artist} {site} {id} {md5} {name} (the file's own) {ext} {date} {pool}. A / makes a folder.");
+            }
+            // Beta (104).
+            "betaMirrors" if on => {
+                let mut text = self.text("siteMirrors");
+                let edit = egui::TextEdit::multiline(&mut text).hint_text("e621.net = e621.example.org").desired_width(f32::INFINITY).desired_rows(3);
+                if ui.add(edit).changed() {
+                    self.set("siteMirrors", json!(text));
+                }
+                theme::note(ui, "One a line: the site's address = the other one. The picture hosts have addresses of their own (like static1.e621.net). Your e621 login isn't sent to another address.");
             }
             _ => {}
         }

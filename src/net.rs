@@ -17,10 +17,30 @@ pub fn web_url(url: &str) -> Option<Url> {
     Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https"))
 }
 
-/// Beta (95): with `betaE926`, e621's pages and API as e926, its safe-only twin (same API, accounts and favorites).
-pub fn e926(store: &Store, mut url: Url) -> Url {
+/// Where a request or link really goes: e621 as e926 (beta 95), then another address for a site (beta 104).
+pub fn rewrite(store: &Store, mut url: Url) -> Url {
+    // Beta (95): e621's pages and API as e926, its safe-only twin (same API, accounts and favorites).
     if url.host_str() == Some("e621.net") && store.flag("betaE926") {
         let _ = url.set_host(Some("e926.net"));
+    }
+    if store.flag("betaMirrors") {
+        url = mirrored(&store.string("siteMirrors").unwrap_or_default(), url);
+    }
+    url
+}
+
+/// Beta (104): another address for a site that can't be reached at its own, a line `from = to` (hosts or links).
+/// The e621 login goes only to e621's own hosts (get), so not to another address.
+fn mirrored(lines: &str, mut url: Url) -> Url {
+    let base = |s: &str| {
+        let s = s.trim();
+        web_url(&if s.contains("://") { s.to_string() } else { format!("https://{s}") })
+    };
+    let to = lines.lines().filter_map(|l| l.split_once('=')).find(|(from, _)| base(from).is_some_and(|f| f.host_str() == url.host_str())).and_then(|(_, to)| base(to));
+    if let Some(to) = to {
+        let _ = url.set_scheme(to.scheme());
+        let _ = url.set_host(to.host_str());
+        let _ = url.set_port(to.port());
     }
     url
 }
@@ -144,7 +164,7 @@ pub async fn get(client: &Client, store: &Store, url: &str, timeout: Duration) -
     if store.flag("offlineMode") {
         return Err("offline".into());
     }
-    let url = e926(store, web_url(url).ok_or("Not a web address")?);
+    let url = rewrite(store, web_url(url).ok_or("Not a web address")?);
     let mut request = client.get(url.clone()).timeout(timeout);
     if let Some(referer) = referer_for(&url) {
         request = request.header(header::REFERER, referer);
@@ -230,6 +250,15 @@ mod tests {
         assert_eq!(take(&mut next, "yande.re", now + HOLD_BACK), None);
         hold_back(&mut next, "yande.re", now);
         assert_eq!(take(&mut next, "yande.re", now), Some(HOLD_BACK + half));
+    }
+
+    #[test]
+    fn another_address_for_a_site() {
+        let lines = "  e621.net = e621.example.org\nstatic1.e621.net = http://127.0.0.1:8080/\nnot a line";
+        let at = |u: &str| mirrored(lines, Url::parse(u).unwrap()).to_string();
+        assert_eq!(at("https://e621.net/posts.json?tags=fox"), "https://e621.example.org/posts.json?tags=fox");
+        assert_eq!(at("https://static1.e621.net/data/aa/bb/x.jpg"), "http://127.0.0.1:8080/data/aa/bb/x.jpg");
+        assert_eq!(at("https://danbooru.donmai.us/posts.json"), "https://danbooru.donmai.us/posts.json");
     }
 
     #[test]

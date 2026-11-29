@@ -1532,7 +1532,7 @@ impl App {
     fn open_source(&self) {
         if let Some(slide) = self.current() {
             if let Some(url) = super::net::web_url(&slide.viewable_website_post_url) {
-                let _ = open::that(super::net::e926(&self.store, url).as_str());
+                let _ = open::that(super::net::rewrite(&self.store, url).as_str());
             }
         }
     }
@@ -1883,7 +1883,9 @@ impl App {
                     _ => None,
                 };
                 let key = super::hydrus::key_for(&self.store, &url).map(|key| format!("{}: {key}", super::hydrus::KEY_HEADER));
-                player.load(file.as_deref().unwrap_or(&url), referer, key.as_deref(), !to_end, autoplay);
+                // Beta (104): read from the site's other address too.
+                let remote = super::net::web_url(&url).map(|u| super::net::rewrite(&self.store, u).to_string());
+                player.load(file.as_deref().or(remote.as_deref()).unwrap_or(&url), referer, key.as_deref(), !to_end, autoplay);
                 player.url = if preview { format!("{PREVIEW}{url}") } else { url };
             }
             None => player.stop(),
