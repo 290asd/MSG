@@ -976,11 +976,9 @@ impl App {
             let name = p["name"].as_str().unwrap_or("").to_lowercase();
             words.iter().all(|w| name.contains(w.as_str()))
         });
-        // Beta (31): how many pages they have now, once a run.
-        if self.flag("betaPoolPages") && !self.pool_counts_asked {
-            self.pool_counts_asked = true;
-            let ids = super::session::saved_pools(&self.store).iter().filter_map(|p| p["id"].as_u64()).collect();
-            super::session::pool_counts(&self.engine, self.tx.clone(), ids);
+        // Beta (31): how many pages they have now, once a run (at the start, or when the switch is turned on later).
+        if self.flag("betaPoolPages") {
+            self.ask_pool_counts();
         }
         let rect = ui.available_rect_before_wrap();
         if pools.is_empty() {

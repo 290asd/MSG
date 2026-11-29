@@ -626,6 +626,10 @@ impl App {
         if app.auto_follow_limit() > 0.0 {
             favorites::fetch_tag_groups(&app.engine, app.tx.clone(), &app.fav.items);
         }
+        // Beta (31): so the Pools button can tell of new pages at once.
+        if app.flag("betaPoolPages") {
+            app.ask_pool_counts();
+        }
         if let Ok(text) = std::env::var("MSG_SEARCH") {
             app.start_search(&text);
         } else if app.reading_home() {
@@ -2101,6 +2105,32 @@ impl App {
             if theme::rail_item(ui, place(n), glyph, label, on).clicked() {
                 self.act(&ctx, action);
             }
+        }
+        // Beta (31): how many saved pools have new pages, on the Pools button.
+        let new = if self.flag("betaPoolPages") { self.pools_with_new_pages() } else { 0 };
+        if new > 0 {
+            let text = if new > 9 { "9+".to_string() } else { new.to_string() };
+            let at = egui::Rect::from_center_size(egui::pos2(place(1).center().x + 14.0, place(1).top() + 11.0), Vec2::new(if new > 9 { 22.0 } else { 16.0 }, 16.0));
+            ui.painter().rect_filled(at, 8.0, t.accent);
+            ui.painter().text(at.center(), egui::Align2::CENTER_CENTER, text, theme::semibold(10.5), Color32::BLACK);
+        }
+    }
+
+    /// Beta (31): the saved pools that have pages added after they were saved or last opened (as e621 told this run).
+    pub fn pools_with_new_pages(&self) -> usize {
+        if self.pool_counts.is_empty() {
+            return 0;
+        }
+        let saved = self.store.get("savedPools").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        saved.iter().filter(|p| p["id"].as_u64().and_then(|id| self.pool_counts.get(&id)).is_some_and(|now| *now as u64 > p["count"].as_u64().unwrap_or(0))).count()
+    }
+
+    /// Beta (31): asks e621 once a run how many pages the saved pools have now.
+    pub fn ask_pool_counts(&mut self) {
+        if !self.pool_counts_asked {
+            self.pool_counts_asked = true;
+            let ids = session::saved_pools(&self.store).iter().filter_map(|p| p["id"].as_u64()).collect();
+            session::pool_counts(&self.engine, self.tx.clone(), ids);
         }
     }
 
