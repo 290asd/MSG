@@ -94,6 +94,8 @@ pub enum Msg {
     VideoReady,
     /// A search to start on one site (similar posts).
     Search { text: String, site: Site },
+    /// The saved pools' page counts on e621 now (beta 31), by pool id.
+    PoolCounts(HashMap<u64, usize>),
     /// A pasted list checked on e621: the names to follow (renamed ones by their new name), those e621 doesn't
     /// know, and why it couldn't be asked.
     Follow { names: Vec<String>, unknown: Vec<String>, error: Option<String> },
@@ -568,6 +570,24 @@ pub async fn first_slide(engine: &Engine, sites: Vec<Site>, text: &str) -> Optio
         None
     })
     .await
+}
+
+/// Beta (31): how many pages the saved pools have on e621 now, 100 pools a request. Read-only.
+pub fn pool_counts(engine: &Engine, tx: Sender<Msg>, ids: Vec<u64>) {
+    if engine.store.flag("offlineMode") || ids.is_empty() {
+        return;
+    }
+    let engine = engine.clone();
+    engine.rt.clone().spawn(async move {
+        let mut counts = HashMap::new();
+        for chunk in ids.chunks(100) {
+            let list = chunk.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+            let Ok(pools) = super::downloads::e621_json(&engine, &format!("/pools.json?search%5Bid%5D={list}&limit=100")).await else { return };
+            counts.extend(pools.as_array().into_iter().flatten().filter_map(|p| Some((p["id"].as_u64()?, p["post_count"].as_u64()? as usize))));
+        }
+        let _ = tx.send(Msg::PoolCounts(counts));
+        engine.wake();
+    });
 }
 
 /// Adds the pool to settings.json → savedPools (last, as the newest; once).

@@ -38,6 +38,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Slideshow", "betaTempoKeys", "+ and − change the seconds a slide"),
     ("Slideshow", "betaFileActions", "Copy the post's link and show the file in its folder, from hotkeys or the side panel"),
     ("Sites & accounts", "betaE926", "e621 as e926: its safe-only twin, with the same accounts and favorites"),
+    ("Favorites", "betaPoolPages", "New pages in saved pools: +3 on the pool's cover, until it is opened"),
     ("Favorites", "betaCleanup", "Clean up favorites: Delete removes the favorite on the screen at once, Ctrl+Z puts it back"),
     ("Downloads & storage", "betaDownloadFaves", "A download becomes a favorite too"),
     ("Downloads & storage", "betaNameTemplate", "Name downloads from a template, like {artist}/{id}.{ext}"),
@@ -926,6 +927,12 @@ impl App {
             let name = p["name"].as_str().unwrap_or("").to_lowercase();
             words.iter().all(|w| name.contains(w.as_str()))
         });
+        // Beta (31): how many pages they have now, once a run.
+        if self.flag("betaPoolPages") && !self.pool_counts_asked {
+            self.pool_counts_asked = true;
+            let ids = super::session::saved_pools(&self.store).iter().filter_map(|p| p["id"].as_u64()).collect();
+            super::session::pool_counts(&self.engine, self.tx.clone(), ids);
+        }
         let rect = ui.available_rect_before_wrap();
         if pools.is_empty() {
             let text = if words.is_empty() { "No saved pools. Search pool:<number> (or paste a pool link) and press ☆ Save pool, or use Find pools in favorites." } else { "No pools match." };
@@ -964,6 +971,15 @@ impl App {
                         ui.painter().galley(egui::pos2(tile.left(), cover_rect.bottom() + 6.0), galley, ui.visuals().text_color());
                         let pages = format!("{} pages", pool["count"].as_u64().unwrap_or(0));
                         ui.painter().text(tile.left_bottom(), egui::Align2::LEFT_BOTTOM, pages, egui::FontId::proportional(12.0), egui::Color32::GRAY);
+                        // Beta (31): pages that came after it was saved or last opened.
+                        let new = self.pool_counts.get(&id).map_or(0, |now| now.saturating_sub(pool["count"].as_u64().unwrap_or(0) as usize));
+                        if new > 0 {
+                            let text = format!("+{new}");
+                            let width = 14.0 + 7.5 * text.len() as f32;
+                            let at = egui::Rect::from_min_size(cover_rect.min + Vec2::splat(6.0), Vec2::new(width, 22.0));
+                            ui.painter().rect_filled(at, theme::RADIUS_S, tok(ui.ctx()).accent);
+                            ui.painter().text(at.center(), egui::Align2::CENTER_CENTER, text, theme::semibold(12.5), egui::Color32::BLACK);
+                        }
                         if hovered {
                             let corner = egui::Rect::from_min_size(egui::pos2(cover_rect.right() - 30.0, cover_rect.top() + 6.0), Vec2::splat(24.0));
                             if ui.put(corner, egui::Button::new("×")).on_hover_text("Remove from the saved pools").clicked() {
@@ -983,6 +999,14 @@ impl App {
             self.set("savedPools", Value::Array(all));
         }
         if let Some(id) = go {
+            // Beta (31): its new pages are seen now.
+            if let Some(now) = self.pool_counts.get(&id).copied() {
+                let mut all: Vec<Value> = self.store.get("savedPools").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+                for pool in all.iter_mut().filter(|p| p["id"].as_u64() == Some(id)) {
+                    pool["count"] = json!(now);
+                }
+                self.set("savedPools", Value::Array(all));
+            }
             self.start_search(&format!("pool:{id}"));
         }
     }

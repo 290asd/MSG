@@ -420,6 +420,9 @@ pub struct App {
     pub follow_find: String,
     /// Beta (85): the favorites removed at once, and where they were (in the list, in the view), for putting back.
     removed: Vec<(Slide, (usize, usize))>,
+    /// Beta (31): the saved pools' page counts on e621 now, asked once when the pools page is first opened.
+    pub pool_counts: HashMap<u64, usize>,
+    pub pool_counts_asked: bool,
     pub recording: Option<(String, usize)>,
     suggest: Suggest,
     /// The reading list as it was left (and the slide it was on), so that Home is there at once.
@@ -529,6 +532,8 @@ impl App {
             follow_unknown: vec![],
             follow_find: String::new(),
             removed: vec![],
+            pool_counts: HashMap::new(),
+            pool_counts_asked: false,
             recording: None,
             suggest: Suggest::default(),
             home_kept: None,
@@ -1196,6 +1201,7 @@ impl App {
                 }
                 Msg::Notice(text) => self.notice(text),
                 Msg::Search { text, site } => self.start_search_on(&text, Some(site)),
+                Msg::PoolCounts(counts) => self.pool_counts.extend(counts),
                 Msg::Follow { names, unknown, error } => {
                     let added = self.follow_all(&names);
                     self.notice(match &error {
