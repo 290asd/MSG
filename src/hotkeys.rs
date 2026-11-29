@@ -15,7 +15,7 @@ pub struct Action {
     pub defaults: &'static [u32],
 }
 
-pub const ACTIONS: [Action; 16] = [
+pub const ACTIONS: [Action; 19] = [
     Action { id: "previous", label: "Previous", defaults: &[37, 65] },
     Action { id: "next", label: "Next", defaults: &[39, 68] },
     Action { id: "back10", label: "Back 10", defaults: &[87] },
@@ -32,6 +32,9 @@ pub const ACTIONS: [Action; 16] = [
     Action { id: "home", label: "Front page", defaults: &[36] },
     Action { id: "openPools", label: "Saved pools", defaults: &[80] },
     Action { id: "openReadingList", label: "Reading list", defaults: &[78] },
+    Action { id: "mute", label: "Sound off / on", defaults: &[77] },
+    Action { id: "fullscreen", label: "Fullscreen", defaults: &[122] },
+    Action { id: "panic", label: "Panic: hide the window and turn the sound off", defaults: &[123] },
 ];
 
 const KEYS: [(Key, u32); 62] = [
@@ -132,8 +135,8 @@ impl Hotkeys {
                 _ => None,
             };
             let Some(code) = code else { continue };
-            // Typing in a box: only keys with Ctrl/Alt count.
-            if text_focus && code & (CTRL | ALT) == 0 {
+            // Typing in a box: only keys with Ctrl/Alt count, and F1–F12, which type nothing (the panic key works there too).
+            if text_focus && code & (CTRL | ALT) == 0 && !(112..=123).contains(&code) {
                 continue;
             }
             for action in &ACTIONS {
@@ -159,5 +162,12 @@ mod tests {
         assert_eq!(label(SHIFT + 202), "Shift+Middle click");
         let wheel = Event::MouseWheel { unit: eframe::egui::MouseWheelUnit::Line, phase: eframe::egui::TouchPhase::Move, delta: eframe::egui::vec2(0.0, -1.0), modifiers: Modifiers::CTRL };
         assert_eq!(mouse_code_of(&wheel), Some(CTRL + 206));
+    }
+
+    #[test]
+    fn typing_in_a_box_leaves_the_function_keys() {
+        let map = ACTIONS.iter().map(|a| (a.id.to_string(), a.defaults.to_vec())).collect();
+        let press = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        assert_eq!(Hotkeys { map }.pressed(&[press(Key::M), press(Key::F12)], true, true), ["panic"]);
     }
 }

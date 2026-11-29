@@ -1134,6 +1134,33 @@ impl App {
         downloads::display_url(&self.copies, url)
     }
 
+    /// M: the sound off, or on again as the speaker button does (which also takes away the warning of a changed sound
+    /// output).
+    fn toggle_mute(&mut self) {
+        let muted = !self.flag("videoMuted");
+        self.set("videoMuted", json!(muted));
+        if let Some(player) = &self.video {
+            player.set_volume(self.number("videoVolume"), muted);
+        }
+        if !muted {
+            (self.sound_cut, self.alert) = (false, None);
+        }
+        self.notices.retain(|(t, _)| t != "Sound off." && t != "Sound on.");
+        self.notice(if muted { "Sound off." } else { "Sound on." });
+    }
+
+    /// The panic key (F12): the window out of sight at once, the slideshow stopped and the sound off (the speaker
+    /// button turns it on again). It works on every page.
+    fn panic(&mut self, ctx: &egui::Context) {
+        self.playing = false;
+        self.set("videoMuted", json!(true));
+        if let Some(player) = &self.video {
+            player.set_paused(true);
+            player.set_volume(self.number("videoVolume"), true);
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+    }
+
     /// Right click: the slide's whole picture to the clipboard, fetched again (the shown one is on the GPU).
     pub fn copy_picture(&self, slide: &Slide) {
         if slide.media_type == MediaType::Video {
@@ -1262,6 +1289,12 @@ impl App {
                 self.go_back();
             }
             "openReadingList" => self.open_reading(),
+            "mute" => self.toggle_mute(),
+            "fullscreen" => {
+                let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+            }
+            "panic" => self.panic(ctx),
             // Esc: the screen before; with none left, out of fullscreen.
             "back"
                 if !self.go_back() && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) => {
@@ -1281,7 +1314,7 @@ impl App {
         for action in self.hotkeys.pressed(&events, wants_text, mouse) {
             self.act(ctx, action);
         }
-        // Fixed keys: Enter also plays and pauses, F11 is fullscreen, Esc and mouse back go back, 1–0 are the quick searches.
+        // Fixed keys: Enter also plays and pauses, Esc and mouse back go back, 1–0 are the quick searches.
         for event in &events {
             // Mouse back as in a browser, unless the user bound it to something.
             if let egui::Event::PointerButton { button: egui::PointerButton::Extra1, pressed: true, modifiers, .. } = event {
@@ -1291,10 +1324,6 @@ impl App {
             }
             if let egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } = event {
                 match key {
-                    egui::Key::F11 => {
-                        let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
-                    }
                     // An open menu closes by itself on this press.
                     // A drawer swiped out goes back in first.
                     egui::Key::Escape if self.drawer_swiped => self.drawer_swiped = false,
