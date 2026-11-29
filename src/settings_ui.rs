@@ -28,6 +28,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Filtering", "betaBlurExplicit", "Blur explicit posts in mosaics until the pointer is over them"),
     ("Filtering", "betaBlacklistLines", "Blacklist as on e621: a line hides a post when all of it matches, with -tag, ~tag, rating:, type: and score:"),
     ("Slideshow", "betaSlideTime", "Time by the picture: comic pages and text twice as long, a gif to the end of its animation"),
+    ("Slideshow", "betaInfoLine", "An info line in the corner: artist, score, day and the place in the list"),
     ("Slideshow", "betaShuffle", "Shuffle any list, from a hotkey or the side panel"),
     ("Slideshow", "betaTempoKeys", "+ and − change the seconds a slide"),
     ("Slideshow", "betaFileActions", "Copy the post's link and show the file in its folder, from hotkeys or the side panel"),
@@ -1411,7 +1412,7 @@ fn silhouette(ui: &egui::Ui, rect: egui::Rect, here: bool, strength: f32) {
 }
 
 /// The post's artist, where the site says who that is.
-fn artist_of(slide: &Slide) -> Option<String> {
+pub fn artist_of(slide: &Slide) -> Option<String> {
     let artists = slide.tag_groups.as_ref()?.get("artist")?.as_array()?;
     artists.iter().filter_map(Value::as_str).find(|a| super::favorites::is_artist(a)).map(String::from)
 }

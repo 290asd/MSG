@@ -2103,6 +2103,26 @@ impl App {
 
     /// The buttons of the slideshow and of the video on the screen, floating over the picture in small parts. They go
     /// away a moment after the pointer stops (with the pointer), unless the pointer is on them or the video is paused.
+    /// Beta (42): who made it, its score, its day and its place in the list, in the slideshow's top corner.
+    fn info_line(&self, ctx: &egui::Context) {
+        let Some(slide) = self.current_ref() else { return };
+        let mut parts: Vec<String> = super::settings_ui::artist_of(slide).map(|a| a.replace('_', " ")).into_iter().collect();
+        if !matches!(slide.site_id.as_str(), "LOCL" | "HYDR") {
+            parts.push(format!("score {}", slide.score));
+        }
+        if let Some(day) = chrono::DateTime::from_timestamp(slide.timestamp(), 0).filter(|_| slide.timestamp() > 0) {
+            parts.push(day.with_timezone(&chrono::Local).format("%-d %b %Y").to_string());
+        }
+        let more = self.mode == Mode::Slideshow && self.search.as_ref().is_some_and(|s| s.has_more());
+        parts.push(format!("{} / {}{}", self.idx() + 1, self.list().len(), if more { "+" } else { "" }));
+        let place = ctx.content_rect().min + Vec2::splat(12.0);
+        egui::Area::new(egui::Id::new("info line")).order(egui::Order::Middle).fixed_pos(place).interactable(false).show(ctx, |ui| {
+            egui::Frame::NONE.fill(Color32::from_black_alpha(150)).corner_radius(theme::RADIUS_S).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+                ui.add(egui::Label::new(RichText::new(parts.join("  ·  ")).font(theme::medium(12.5)).color(Color32::WHITE)).extend());
+            });
+        });
+    }
+
     fn player(&mut self, ctx: &egui::Context) {
         let area = ctx.content_rect();
         let (idle, pointer) = ctx.input(|i| (i.pointer.time_since_last_movement(), i.pointer.hover_pos()));
@@ -3184,6 +3204,9 @@ impl eframe::App for App {
             }
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.viewer(ui));
             self.player(&ctx);
+            if self.flag("betaInfoLine") {
+                self.info_line(&ctx);
+            }
             self.drawer(&ctx);
         }
         self.shift_page(&ctx, page_from);
