@@ -57,9 +57,21 @@ fn newer(tag: &str, current: &str, betas: bool) -> bool {
     matches!((version(tag), version(current)), (Some(a), Some(b)) if (betas || a.1) && a > b)
 }
 
-/// The newest of the releases (not drafts), betas too.
-fn newest(releases: &[Value]) -> Option<&Value> {
-    releases.iter().filter(|r| r["draft"] != true).filter_map(|r| Some((version(r["tag_name"].as_str()?)?, r))).max_by(|a, b| a.0.cmp(&b.0)).map(|(_, r)| r)
+/// The word a pre-release's name starts with (2.8.0-beta.2: beta, 2.8.0-algo.1: algo): its channel. None for a
+/// release.
+fn channel(v: &str) -> Option<&str> {
+    v.trim_start_matches('v').split_once('-').map(|(_, pre)| pre.split('.').next().unwrap_or(""))
+}
+
+/// The newest of the releases (not drafts): releases, and the pre-releases of `channel` (betas, or the algorithms'
+/// own builds), so a build stays on its own line until a release comes.
+fn newest<'a>(releases: &'a [Value], channel_now: &str) -> Option<&'a Value> {
+    releases
+        .iter()
+        .filter(|r| r["draft"] != true)
+        .filter_map(|r| r["tag_name"].as_str().filter(|t| channel(t).is_none_or(|c| c == channel_now)).and_then(version).map(|v| (v, r)))
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, r)| r)
 }
 
 /// In the background; tells only when a new version was installed or the install failed.
@@ -93,12 +105,13 @@ fn releases() -> (String, String, String) {
 }
 
 /// The newest release, if GitHub answers (no answer is no error: the next start asks again); with `betas` the
-/// newest of the last releases, betas too (Settings › Beta, `betaUpdates`).
-async fn latest(engine: &Engine, betas: bool) -> Option<Value> {
+/// newest of the last releases and of this build's channel's pre-releases (Settings › Beta, `betaUpdates`; a
+/// release follows the betas).
+async fn latest(engine: &Engine, betas: bool, current: &str) -> Option<Value> {
     let (one, all, _) = releases();
     let text = net::get_text(&engine.client, &engine.store, if betas { &all } else { &one }).await.ok()?;
     let answer: Value = serde_json::from_str(&text).ok()?;
-    if betas { newest(answer.as_array()?).cloned() } else { Some(answer) }
+    if betas { newest(answer.as_array()?, channel(current).unwrap_or("beta")).cloned() } else { Some(answer) }
 }
 
 /// A file of the release, checked against the .sha256 beside it. Nothing when the release doesn't have both
@@ -121,7 +134,7 @@ async fn fetch(engine: &Engine, release: &Value, name: &str, max: u64) -> Result
 /// The new version, once it is in place. Nothing when there is nothing newer, or no answer.
 async fn update(engine: &Engine, exe: PathBuf, current: &str) -> Result<Option<String>, String> {
     let betas = engine.store.flag("betaUpdates");
-    let Some(release) = latest(engine, betas).await else { return Ok(None) };
+    let Some(release) = latest(engine, betas, current).await else { return Ok(None) };
     let tag = release["tag_name"].as_str().unwrap_or("");
     if !newer(tag, current, betas) {
         return Ok(None);
@@ -140,7 +153,7 @@ async fn update(engine: &Engine, exe: PathBuf, current: &str) -> Result<Option<S
 pub fn install_mpv(engine: &Engine, tx: Sender<Msg>) {
     let engine = engine.clone();
     engine.rt.clone().spawn(async move {
-        let Some(release) = latest(&engine, false).await else { return };
+        let Some(release) = latest(&engine, false, "").await else { return };
         let message = match fetch(&engine, &release, "libmpv-2.dll", 400 << 20).await {
             Ok(Some(bytes)) => match tokio::task::spawn_blocking(move || write_file(&super::video::fetched_library(), &bytes)).await {
                 Ok(Ok(())) => Msg::VideoReady,
@@ -198,9 +211,15 @@ mod tests {
     #[test]
     fn the_newest_of_the_releases() {
         let list: serde_json::Value = serde_json::json!([
-            {"tag_name": "v2.7.0"}, {"tag_name": "v2.8.0-beta.2"}, {"tag_name": "v2.8.0-beta.10"},
+            {"tag_name": "v2.7.0"}, {"tag_name": "v2.8.0-beta.2"}, {"tag_name": "v2.8.0-beta.10"}, {"tag_name": "v2.8.0-algo.1"},
             {"tag_name": "v2.9.0", "draft": true}, {"tag_name": "nightly"}
         ]);
-        assert_eq!(newest(list.as_array().unwrap()).unwrap()["tag_name"], "v2.8.0-beta.10");
+        let list = list.as_array().unwrap();
+        assert_eq!(newest(list, "beta").unwrap()["tag_name"], "v2.8.0-beta.10");
+        // The algorithms' builds stay on their own line, and a release is taken on either.
+        assert_eq!(newest(list, "algo").unwrap()["tag_name"], "v2.8.0-algo.1");
+        let released = serde_json::json!([{"tag_name": "v2.8.0-algo.1"}, {"tag_name": "v2.8.0"}]);
+        assert_eq!(newest(released.as_array().unwrap(), "algo").unwrap()["tag_name"], "v2.8.0");
+        assert_eq!((super::channel("v2.8.0-algo.3"), super::channel("2.8.0")), (Some("algo"), None));
     }
 }
