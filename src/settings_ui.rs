@@ -27,6 +27,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Search", "betaSimilar", "Similar posts in a post's links (e621)"),
     ("Filtering", "betaBlurExplicit", "Blur explicit posts in mosaics until the pointer is over them"),
     ("Filtering", "betaBlacklistLines", "Blacklist as on e621: a line hides a post when all of it matches, with -tag, ~tag, rating:, type: and score:"),
+    ("Slideshow", "betaSlideTime", "Time by the picture: comic pages and text twice as long, a gif to the end of its animation"),
     ("Slideshow", "betaShuffle", "Shuffle any list, from a hotkey or the side panel"),
     ("Slideshow", "betaTempoKeys", "+ and − change the seconds a slide"),
     ("Slideshow", "betaFileActions", "Copy the post's link and show the file in its folder, from hotkeys or the side panel"),

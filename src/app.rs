@@ -1621,7 +1621,21 @@ impl App {
                 return;
             }
         }
-        let wait = Duration::from_secs_f64(self.number("secondsPerSlide").max(1.0));
+        let mut wait = self.number("secondsPerSlide").max(1.0);
+        // Beta (34): a comic page or text twice as long, and a gif to the end of its animation (whole times through).
+        if self.flag("betaSlideTime") {
+            const READING: [&str; 5] = ["comic", "dialogue", "text", "4koma", "speech_bubble"];
+            if !slide.pools.is_empty() || slide.tags.split_whitespace().any(|t| READING.contains(&t)) {
+                wait *= 2.0;
+            }
+            if let Some(State::Ready(picture)) = self.media.get(&url).filter(|_| slide.media_type == MediaType::Gif) {
+                let length = picture.length().as_secs_f64();
+                if length > 0.0 {
+                    wait = (wait / length).ceil() * length;
+                }
+            }
+        }
+        let wait = Duration::from_secs_f64(wait);
         if at.elapsed() >= wait {
             self.move_by(1);
         } else {

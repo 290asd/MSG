@@ -56,6 +56,11 @@ pub struct Picture {
 }
 
 impl Picture {
+    /// How long the animation takes once through (zero for a still).
+    pub fn length(&self) -> Duration {
+        self.total
+    }
+
     /// The frame to show `elapsed` after the picture came up (a still has one).
     pub fn frame_at(&self, elapsed: Duration) -> &Frame {
         if self.frames.len() < 2 || self.total.is_zero() {
