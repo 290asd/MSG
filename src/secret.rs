@@ -55,8 +55,74 @@ pub fn open(value: &str) -> String {
     bytes.and_then(|b| dpapi(&b, false)).and_then(|b| String::from_utf8(b).ok()).unwrap_or_default()
 }
 
+/// The backups' own encryption (`backupEncrypt`): AES-128-GCM with a key the user writes down. A file starts with
+/// this, then the nonce, then the sealed bytes with their tag.
+const MAGIC: &[u8] = b"MSGENC1\n";
+
+pub fn new_key() -> [u8; 16] {
+    let mut key = [0; 16];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut key).expect("the system's random numbers");
+    key
+}
+
+pub fn encrypt(key: &[u8; 16], plain: &[u8]) -> Vec<u8> {
+    use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_128_GCM, NONCE_LEN};
+    let mut nonce = [0; NONCE_LEN];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce).expect("the system's random numbers");
+    let mut data = plain.to_vec();
+    LessSafeKey::new(UnboundKey::new(&AES_128_GCM, key).expect("a 16-byte key"))
+        .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(MAGIC), &mut data)
+        .expect("sealing in memory");
+    [MAGIC, &nonce, &data].concat()
+}
+
+/// None for a wrong key or a file that isn't one of these (or was changed).
+pub fn decrypt(key: &[u8; 16], file: &[u8]) -> Option<Vec<u8>> {
+    use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_128_GCM, NONCE_LEN};
+    let rest = file.strip_prefix(MAGIC)?;
+    let (nonce, data) = rest.split_at_checked(NONCE_LEN)?;
+    let mut data = data.to_vec();
+    let key = LessSafeKey::new(UnboundKey::new(&AES_128_GCM, key).ok()?);
+    Some(key.open_in_place(Nonce::try_assume_unique_for_key(nonce).ok()?, Aad::from(MAGIC), &mut data).ok()?.to_vec())
+}
+
+pub fn is_encrypted(file: &[u8]) -> bool {
+    file.starts_with(MAGIC)
+}
+
+/// The key as the user writes it down: "A1B2-C3D4-…" (eight groups).
+pub fn key_text(key: &[u8; 16]) -> String {
+    key.chunks(2).map(|pair| format!("{:02X}{:02X}", pair[0], pair[1])).collect::<Vec<_>>().join("-")
+}
+
+/// The key from what the user typed: any case, with or without the dashes and spaces.
+pub fn parse_key(text: &str) -> Option<[u8; 16]> {
+    let hex: String = text.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+    if hex.len() != 32 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut key = [0; 16];
+    for (n, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[n * 2..n * 2 + 2], 16).ok()?;
+    }
+    Some(key)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_backup_opens_with_its_written_down_key_only() {
+        let key = super::new_key();
+        let file = super::encrypt(&key, b"{\"favorites\":1}");
+        assert!(super::is_encrypted(&file) && !file.windows(9).any(|w| w == b"favorites"));
+        let written = super::key_text(&key);
+        assert_eq!(written.len(), 39);
+        assert_eq!(super::parse_key(&written.to_lowercase().replace('-', " ")), Some(key));
+        assert_eq!(super::decrypt(&key, &file).as_deref(), Some(&b"{\"favorites\":1}"[..]));
+        assert_eq!(super::decrypt(&super::new_key(), &file), None);
+        assert_eq!(super::parse_key("A1B2-XYZ"), None);
+    }
+
     #[test]
     fn a_sealed_key_opens_and_only_for_this_user() {
         let sealed = super::seal("abc123");

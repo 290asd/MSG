@@ -1,5 +1,5 @@
 // The settings page, the saved pools page and the mosaic page.
-use super::app::{App, Mode, Tab, TOP_INSET};
+use super::app::{App, Mode, Tab, Unlock, TOP_INSET};
 use super::hotkeys::{self, ACTIONS};
 use super::logo;
 use super::media::State;
@@ -78,12 +78,103 @@ impl App {
             }
         });
         theme::note(ui, "Every day MSG copies your favorites, follows and settings here and keeps the 7 newest, with favorites.csv and \
-            following.csv for a spreadsheet or another program. API keys are left out. To restore a copy, close MSG and put it in \
-            place of settings.json in %APPDATA%\\MSG.");
+            following.csv for a spreadsheet or another program. API keys are left out. Restore… (below) puts a copy back.");
         theme::note(ui, "A folder that a cloud service syncs keeps the copies if this computer breaks. Keep in mind that commercial \
             cloud services usually scan what you store (for malware and for content against their rules), may remove files or close \
             an account they think breaks their terms, and hand data to the authorities when asked. End-to-end encrypted services \
-            can't read your files.");
+            can't read your files, and neither can anyone read encrypted copies.");
+        self.backup_key_rows(ui);
+    }
+
+    /// Encrypting the backups and the key to write down; restoring a copy, or saving an encrypted file open.
+    fn backup_key_rows(&mut self, ui: &mut egui::Ui) {
+        let had_key = self.store.string("backupKey").and_then(|k| super::secret::parse_key(&k)).is_some();
+        if self.check(ui, "backupEncrypt", "Encrypt the backups") {
+            // The same key again after turning it off and on, so the one written down still opens the copies.
+            if self.flag("backupEncrypt") && !had_key {
+                self.set("backupKey", json!(super::secret::key_text(&super::secret::new_key())));
+            }
+            self.back_up();
+        }
+        if let Some(key) = self.store.string("backupKey").filter(|_| self.flag("backupEncrypt")) {
+            theme::row(ui, RichText::new(format!("Key  {key}")).monospace().strong(), |ui| {
+                if theme::button(ui, "Copy").clicked() {
+                    ui.ctx().copy_text(key.clone());
+                    self.notice("The key is on the clipboard.");
+                }
+            });
+            let t = tok(ui.ctx());
+            ui.label(RichText::new("The backups are now encrypted, and this key opens them. WRITE IT DOWN SOMEWHERE: WITHOUT IT YOU GET \
+                NOTHING BACK. You have been warned.").color(t.accent).strong());
+        }
+        theme::row(ui, "Restore a copy, or save an encrypted file open", |ui| {
+            for (label, action) in [("Save open…", Unlock::Open), ("Restore…", Unlock::Restore)] {
+                if theme::button(ui, label).clicked() {
+                    let folder = self.store.backup_folder();
+                    if let Some(path) = rfd::FileDialog::new().set_title("Choose a backup").set_directory(folder).pick_file() {
+                        self.open_backup(ui.ctx(), path, action, None);
+                    }
+                }
+            }
+        });
+        if let Some((path, action, mut typed)) = self.unlock.take() {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let (mut open, mut cancel) = (false, false);
+            theme::row(ui, format!("The key for {name}"), |ui| {
+                cancel = theme::button(ui, "Cancel").clicked();
+                open = theme::button(ui, "Open").clicked();
+                ui.add(egui::TextEdit::singleline(&mut typed).hint_text("XXXX-XXXX-…").desired_width(300.0));
+            });
+            if open {
+                self.open_backup(ui.ctx(), path, action, Some(typed));
+            } else if !cancel {
+                self.unlock = Some((path, action, typed));
+            }
+        }
+    }
+
+    /// Opens a backup file (with the key typed, or the backups' own) for restoring or for saving it open; asks for the
+    /// key when it doesn't open.
+    fn open_backup(&mut self, ctx: &egui::Context, path: std::path::PathBuf, action: Unlock, typed: Option<String>) {
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) => return self.notice(format!("Couldn't read {} ({e})", path.display())),
+        };
+        let encrypted = super::secret::is_encrypted(&bytes);
+        let plain = if encrypted {
+            let key = typed.as_deref().and_then(super::secret::parse_key).or_else(|| self.store.string("backupKey").and_then(|k| super::secret::parse_key(&k)));
+            match key.and_then(|key| super::secret::decrypt(&key, &bytes)) {
+                Some(plain) => plain,
+                None => {
+                    if typed.is_some() {
+                        self.notice("That key doesn't open it.");
+                    }
+                    self.unlock = Some((path, action, typed.unwrap_or_default()));
+                    return;
+                }
+            }
+        } else {
+            bytes
+        };
+        match action {
+            Unlock::Open if !encrypted => self.notice("That file isn't encrypted."),
+            Unlock::Open => {
+                let name = path.file_name().map(|n| n.to_string_lossy().trim_end_matches(super::store::ENCRYPTED).to_string()).unwrap_or_default();
+                if let Some(out) = rfd::FileDialog::new().set_title("Save it open").set_file_name(name).save_file() {
+                    match std::fs::write(&out, &plain) {
+                        Ok(()) => self.notice(format!("Saved open: {}", out.display())),
+                        Err(e) => self.notice(format!("Couldn't save {} ({e})", out.display())),
+                    }
+                }
+            }
+            Unlock::Restore => match serde_json::from_slice::<Value>(&plain) {
+                Ok(Value::Object(data)) => match self.restore(ctx, data) {
+                    Ok(before) => self.notice(format!("Restored. The settings before it are in {}", before.display())),
+                    Err(e) => self.notice(format!("Couldn't restore: {e}")),
+                },
+                _ => self.notice("That isn't an MSG backup (settings-<date>.json)."),
+            },
+        }
     }
 
     fn gesture_row(&mut self, ui: &mut egui::Ui) {

@@ -282,6 +282,15 @@ impl Default for OnScreen {
     }
 }
 
+/// What a backup file is opened for (Downloads & storage, the welcome page).
+#[derive(Clone, Copy)]
+pub enum Unlock {
+    /// In place of the settings and favorites.
+    Restore,
+    /// An encrypted file saved open where the user chooses.
+    Open,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tab {
     Appearance,
@@ -387,6 +396,8 @@ pub struct App {
     pub video_error: Option<String>,
     /// Makes the video player (again, after libmpv was fetched).
     make_player: Option<Box<dyn Fn() -> Result<Player, String>>>,
+    /// A backup file that needs its key typed: what to do with it once it opens, and the key typed so far.
+    pub unlock: Option<(std::path::PathBuf, Unlock, String)>,
     /// The sound devices last seen and when (guard_audio); the sound is off since they changed; the warning shown.
     audio_devices: Option<String>,
     audio_checked: Option<Instant>,
@@ -478,6 +489,7 @@ impl App {
             first_cover: String::new(),
             video_error: None,
             make_player: None,
+            unlock: None,
             audio_devices: None,
             audio_checked: None,
             sound_cut: false,
@@ -613,6 +625,32 @@ impl App {
     }
 
     /// Settings that change what the background job or the lists depend on.
+    /// Puts a backup in place of the settings and favorites. The keys and this computer's own settings (where the
+    /// backups go, their encryption, the keys' sealing) stay; the settings before it go into a backup first.
+    pub fn restore(&mut self, ctx: &egui::Context, mut data: serde_json::Map<String, Value>) -> Result<std::path::PathBuf, String> {
+        let before = self.store.backup()?;
+        {
+            let mut current = self.store.data.lock().unwrap();
+            for key in super::store::SECRETS.iter().chain(&["backupFolder", "backupEncrypt", "encryptKeys"]) {
+                match current.get(*key) {
+                    Some(value) => data.insert(key.to_string(), value.clone()),
+                    None => data.remove(*key),
+                };
+            }
+            *current = data;
+        }
+        self.store.save();
+        self.fav = Favorites::load(&self.store);
+        self.hotkeys = Hotkeys::load(&self.store);
+        self.show_tags = self.flag("showTags");
+        theme::set_motion(ctx, &self.text("animations"));
+        self.apply_theme(ctx);
+        self.apply_favorite_order();
+        self.refresh_copies();
+        self.settings_changed();
+        Ok(before)
+    }
+
     pub fn settings_changed(&mut self) {
         self.downloader.schedule(Duration::from_secs(5));
         self.rebuild_favorites();

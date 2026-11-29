@@ -160,17 +160,29 @@ impl Store {
         self.string("backupFolder").map_or_else(|| self.file.with_file_name("backups"), PathBuf::from)
     }
 
-    /// Today's backup, unless there is one already.
+    /// Today's backup, unless there is one already (encrypted or not).
     pub fn backup_daily(&self) -> Result<(), String> {
-        if !self.backup_folder().join(backup_name()).exists() {
+        let (folder, name) = (self.backup_folder(), backup_name());
+        if !["", ENCRYPTED].iter().any(|end| folder.join(format!("{name}{end}")).exists()) {
             self.backup()?;
         }
         Ok(())
     }
 
+    /// The backups' key when they are to be encrypted (`backupEncrypt`, `backupKey`); an error when they are but the
+    /// key is gone (a sealed key on another computer), so nothing unencrypted is written by mistake.
+    pub fn backup_key(&self) -> Result<Option<[u8; 16]>, String> {
+        if !self.flag("backupEncrypt") {
+            return Ok(None);
+        }
+        self.string("backupKey").and_then(|k| crate::secret::parse_key(&k)).map(Some).ok_or_else(|| "the backups are to be encrypted, but their key is missing".into())
+    }
+
     /// Copies the settings with the favorites into the backup folder as settings-<date>.json, without the keys
-    /// (the folder may be a cloud's), and keeps the newest `BACKUPS`. Fails with the folder and the reason.
+    /// (the folder may be a cloud's), and keeps the newest `BACKUPS`. Encrypted (`backup_key`), each file gets
+    /// ".enc" and the unencrypted lists beside them go. Fails with the folder and the reason.
     pub fn backup(&self) -> Result<PathBuf, String> {
+        let cipher = self.backup_key()?;
         let folder = self.backup_folder();
         let fail = |e: std::io::Error| format!("{} ({e})", folder.display());
         std::fs::create_dir_all(&folder).map_err(fail)?;
@@ -182,14 +194,21 @@ impl Store {
             let tmp = path.with_extension("tmp");
             std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path))
         };
-        let file = folder.join(backup_name());
-        write(file.clone(), &serde_json::to_vec(&data).unwrap_or_default()).map_err(fail)?;
+        let (end, other) = if cipher.is_some() { (ENCRYPTED, "") } else { ("", ENCRYPTED) };
+        let pack = |bytes: Vec<u8>| match cipher {
+            Some(key) => crate::secret::encrypt(&key, &bytes),
+            None => bytes,
+        };
+        let file = folder.join(format!("{}{end}", backup_name()));
+        write(file.clone(), &pack(serde_json::to_vec(&data).unwrap_or_default())).map_err(fail)?;
         for (name, table) in lists_as_csv(&data) {
-            write(folder.join(name), table.as_bytes()).map_err(fail)?;
+            write(folder.join(format!("{name}{end}")), &pack(table.into_bytes())).map_err(fail)?;
+            let _ = std::fs::remove_file(folder.join(format!("{name}{other}")));
         }
-        // Only MSG's own backups go (the folder may hold other things): settings-YYYY-MM-DD.json.
+        // Only MSG's own backups go (the folder may hold other things): settings-YYYY-MM-DD.json(.enc).
+        let ours_name = |n: &str| n.starts_with("settings-") && (n.len() == 24 && n.ends_with(".json") || n.len() == 28 && n.ends_with(".json.enc"));
         let mut ours: Vec<PathBuf> = std::fs::read_dir(&folder).map_err(fail)?.filter_map(|e| Some(e.ok()?.path()))
-            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.len() == 24 && n.starts_with("settings-") && n.ends_with(".json")))
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(ours_name))
             .collect();
         ours.sort();
         for old in ours.iter().rev().skip(BACKUPS) {
@@ -199,8 +218,11 @@ impl Store {
     }
 }
 
-/// The API and access keys: left out of the backups.
-pub const SECRETS: [&str; 6] = ["e621ApiKey", "derpibooruApiKey", "tantabusApiKey", "gelbApiKey", "rule34ApiKey", "hydrusKey"];
+/// The API and access keys and the backups' own key: left out of the backups.
+pub const SECRETS: [&str; 7] = ["e621ApiKey", "derpibooruApiKey", "tantabusApiKey", "gelbApiKey", "rule34ApiKey", "hydrusKey", "backupKey"];
+
+/// The end of an encrypted backup file's name.
+pub const ENCRYPTED: &str = ".enc";
 
 /// How many daily backups are kept.
 const BACKUPS: usize = 7;
@@ -338,6 +360,17 @@ mod tests {
         left.sort();
         assert_eq!(left.len(), 10, "seven backups, the two tables and notes.json: {left:?}");
         assert!(left.contains(&"notes.json".to_string()) && !left.contains(&"settings-2020-01-02.json".to_string()));
+        // Encrypted: the same files with ".enc", the unencrypted lists go, and only the key opens them.
+        store.data.lock().unwrap().insert("backupEncrypt".into(), true.into());
+        assert!(store.backup().is_err(), "without its key nothing is written unencrypted by mistake");
+        let key = crate::secret::new_key();
+        store.data.lock().unwrap().insert("backupKey".into(), crate::secret::key_text(&key).into());
+        let file = store.backup().unwrap();
+        assert!(file.to_string_lossy().ends_with(".json.enc") && !folder.join("favorites.csv").exists());
+        let json = String::from_utf8(crate::secret::decrypt(&key, &std::fs::read(&file).unwrap()).unwrap()).unwrap();
+        assert!(json.contains("\"e621Login\":\"me\"") && !json.contains("backupKey"));
+        let table = crate::secret::decrypt(&key, &std::fs::read(folder.join("favorites.csv.enc")).unwrap()).unwrap();
+        assert!(String::from_utf8(table).unwrap().starts_with("\u{FEFF}site,post"));
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }
