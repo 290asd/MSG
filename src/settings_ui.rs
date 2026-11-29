@@ -20,6 +20,7 @@ const TILE_RADIUS: u8 = 8;
 /// Settings › Beta: what is being tried out (CLAUDE.md, "Tiekartta ja beta"). Each one is off until turned on, and
 /// they are grouped like the settings, in the settings' order: (group, key, label).
 const BETA: &[(&str, &str, &str)] = &[
+    ("Appearance", "betaUiScale", "Interface size: the slider below, and Ctrl + / Ctrl − are kept for the next start"),
     ("Home", "betaFollowImport", "Follow many at once: paste a list of artists or tags (Home › Following)"),
     ("Home", "betaHotDays", "Hottest of earlier days, weeks …: ◀ and ▶ by the Hottest switch"),
     ("Home", "betaFollowTools", "Following: find, sort A–Z, and pause a followed search (kept on the list, but not read)"),
@@ -770,7 +771,27 @@ impl App {
         for group in groups {
             theme::group(ui, group, |ui| {
                 for (_, key, label) in BETA.iter().filter(|b| b.0 == group) {
-                    self.check(ui, key, label);
+                    let changed = self.check(ui, key, label);
+                    // Beta (117): the size now, as it was left or back to normal.
+                    if *key == "betaUiScale" {
+                        let ctx = ui.ctx().clone();
+                        let on = self.flag(key);
+                        if changed {
+                            ctx.set_zoom_factor(if on { self.number("uiScale") as f32 } else { 1.0 });
+                        }
+                        // Taken into use when let go: the window would change size under the pointer.
+                        let held = egui::Id::new("interface size held");
+                        let mut zoom = ctx.data(|d| d.get_temp::<f32>(held)).unwrap_or(ctx.zoom_factor());
+                        if on {
+                            let slider = theme::row(ui, "Size of the interface", |ui| ui.add(egui::Slider::new(&mut zoom, 0.75..=2.0).fixed_decimals(2)));
+                            if slider.dragged() {
+                                ctx.data_mut(|d| d.insert_temp(held, zoom));
+                            } else if slider.drag_stopped() || slider.changed() {
+                                ctx.data_mut(|d| d.remove::<f32>(held));
+                                ctx.set_zoom_factor(zoom);
+                            }
+                        }
+                    }
                 }
             });
         }

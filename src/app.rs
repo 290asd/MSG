@@ -529,6 +529,10 @@ impl App {
         }
         app.make_player = Some(Box::new(make_player));
         app.show_tags = app.flag("showTags");
+        // Beta (117): the interface at the size it was left.
+        if app.flag("betaUiScale") {
+            cc.egui_ctx.set_zoom_factor(app.number("uiScale") as f32);
+        }
         super::theme::install(&cc.egui_ctx);
         theme::set_motion(&cc.egui_ctx, &app.text("animations"));
         app.apply_theme(&cc.egui_ctx);
@@ -3161,6 +3165,10 @@ impl eframe::App for App {
         self.media.poll(&ctx);
         self.handle_messages();
         self.handle_keys(&ctx);
+        // Beta (117): a size set with Ctrl + and Ctrl − (or the slider) is kept for the next start.
+        if self.flag("betaUiScale") && (ctx.zoom_factor() as f64 - self.number("uiScale")).abs() > 0.001 {
+            self.set("uiScale", json!(ctx.zoom_factor()));
+        }
         if self.flag("gestures") {
             self.swipe_back(&ctx);
         }
