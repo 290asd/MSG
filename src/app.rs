@@ -358,6 +358,10 @@ pub struct App {
     /// The favorite (its file) that ♥ was pressed on once while browsing the favorites, and when.
     unfave: Option<(String, Instant)>,
     pub progress: String,
+    /// Beta (18): the list pasted under Home › Follow many at once, and the names in it that e621 didn't know
+    /// (following them again follows them anyway).
+    pub follow_box: String,
+    pub follow_unknown: Vec<String>,
     pub recording: Option<(String, usize)>,
     suggest: Suggest,
     /// The reading list as it was left (and the slide it was on), so that Home is there at once.
@@ -462,6 +466,8 @@ impl App {
             notices: vec![],
             unfave: None,
             progress: String::new(),
+            follow_box: String::new(),
+            follow_unknown: vec![],
             recording: None,
             suggest: Suggest::default(),
             home_kept: None,
@@ -989,6 +995,25 @@ impl App {
         self.set("readingListIgnored", Value::Array(ignored));
     }
 
+    /// Follows these searches (on the ticked sites), those not followed yet. Returns how many.
+    pub fn follow_all(&mut self, names: &[String]) -> usize {
+        self.home_kept = None;
+        let mut list: Vec<Value> = self.store.get("readingList").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        let mut ignored: Vec<Value> = self.store.get("readingListIgnored").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        let sites: Vec<&str> = session::ticked_sites(&self.store).iter().map(|s| s.id()).collect();
+        let before = list.len();
+        for name in names {
+            if !list.iter().any(|e| e["tags"].as_str() == Some(name)) {
+                list.push(json!({"tags": name, "sites": sites}));
+            }
+            ignored.retain(|t| t.as_str() != Some(name));
+        }
+        let added = list.len() - before;
+        self.set("readingList", Value::Array(list));
+        self.set("readingListIgnored", Value::Array(ignored));
+        added
+    }
+
     pub fn load_more(&mut self) {
         if let Some(search) = &mut self.search {
             search.load_more(&self.engine, self.tx.clone());
@@ -1044,6 +1069,18 @@ impl App {
                 }
                 Msg::Notice(text) => self.notice(text),
                 Msg::Search { text, site } => self.start_search_on(&text, Some(site)),
+                Msg::Follow { names, unknown, error } => {
+                    let added = self.follow_all(&names);
+                    self.notice(match &error {
+                        Some(e) => format!("Couldn't check the names on e621 ({e}). They are in the box; Follow again follows them anyway."),
+                        None if unknown.is_empty() => format!("Following {added} more."),
+                        None => format!("Following {added} more. e621 doesn't know {} (left in the box; Follow again follows them anyway).", unknown.join(", ")),
+                    });
+                    if error.is_none() {
+                        self.follow_box = unknown.join("\n");
+                    }
+                    self.follow_unknown = unknown;
+                }
                 Msg::Cover { key, slide } => {
                     self.covers.insert(key, *slide);
                 }
@@ -2763,6 +2800,11 @@ impl App {
             match action.split_once('=') {
                 Some(("shot", name)) => ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(name.to_string()))),
                 Some(("tab", name)) => self.open_tab(name),
+                // Home › Follow many at once (beta), with spaces between the names.
+                Some(("follow", names)) => {
+                    self.follow_box = names.to_string();
+                    self.follow_pasted();
+                }
                 Some(("size", size)) => {
                     if let Some((w, h)) = size.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))) {
                         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(w, h)));

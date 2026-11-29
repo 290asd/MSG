@@ -86,6 +86,63 @@ pub enum Msg {
     VideoReady,
     /// A search to start on one site (similar posts).
     Search { text: String, site: Site },
+    /// A pasted list checked on e621: the names to follow (renamed ones by their new name), those e621 doesn't
+    /// know, and why it couldn't be asked.
+    Follow { names: Vec<String>, unknown: Vec<String>, error: Option<String> },
+}
+
+/// Beta (18): the names in a pasted list, each once: one a line, or separated by commas or spaces; an exported
+/// favorites line (`name|…`); a link with `tags=` or `name=` in it (e621, Danbooru).
+pub fn follow_names(text: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let line = line.split('|').next().unwrap_or_default();
+        for word in line.split(|c: char| c == ',' || c.is_whitespace()).filter(|w| !w.is_empty()) {
+            let name = match net::web_url(word) {
+                Some(url) => url.query_pairs().find(|(k, _)| k == "tags" || k == "name").map(|(_, v)| v.trim().to_string()),
+                None => Some(word.trim_matches(['"', '\'']).to_string()),
+            };
+            if let Some(name) = name.map(|n| n.to_lowercase()).filter(|n| !n.is_empty() && !names.contains(n)) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+/// Beta (18): which names e621 knows, as a tag with posts or as an old name of one (an alias: then the new name is
+/// followed). A search of several words (from a link) is followed as it is. Answers with Msg::Follow; if e621 can't
+/// be asked, all the names are left in the box.
+pub fn check_follows(engine: &Engine, tx: Sender<Msg>, names: Vec<String>) {
+    let _ = tx.send(Msg::Progress("Checking the names on e621…".into()));
+    let engine = engine.clone();
+    engine.rt.clone().spawn(async move {
+        use super::downloads::e621_json;
+        let mut known: HashMap<String, String> = names.iter().filter(|n| n.contains(' ')).map(|n| (n.clone(), n.clone())).collect();
+        let words: Vec<String> = names.iter().filter(|n| !n.contains(' ')).cloned().collect();
+        let mut error = None;
+        for chunk in words.chunks(100) {
+            let list = urlencoding::encode(&chunk.join(",")).into_owned();
+            // An empty answer is an object, not a list.
+            match e621_json(&engine, &format!("/tags.json?limit=320&search%5Bname%5D={list}")).await {
+                Ok(tags) => known.extend(tags.as_array().into_iter().flatten().filter(|t| t["post_count"].as_u64() > Some(0)).filter_map(|t| t["name"].as_str()).map(|n| (n.to_string(), n.to_string()))),
+                Err(e) => error = Some(e),
+            }
+            match e621_json(&engine, &format!("/tag_aliases.json?limit=320&search%5Bstatus%5D=active&search%5Bantecedent_name%5D={list}")).await {
+                Ok(aliases) => known.extend(aliases.as_array().into_iter().flatten().filter_map(|a| Some((a["antecedent_name"].as_str()?.to_string(), a["consequent_name"].as_str()?.to_string())))),
+                Err(e) => error = Some(e),
+            }
+        }
+        let msg = if error.is_some() {
+            Msg::Follow { names: vec![], unknown: names, error }
+        } else {
+            let (found, unknown): (Vec<String>, Vec<String>) = names.into_iter().partition(|n| known.contains_key(n));
+            Msg::Follow { names: found.iter().map(|n| known[n].clone()).collect(), unknown, error }
+        };
+        let _ = tx.send(msg);
+        let _ = tx.send(Msg::Progress(String::new()));
+        engine.wake();
+    });
 }
 
 /// Beta: e621's posts like this one (`/posts/<id>/similar/…`), as a search of their ids. By other artists first
@@ -673,5 +730,11 @@ mod tests {
         assert_eq!(order("added"), [3, 2, 1]);
         assert_eq!(order("name"), [2, 1, 3]);
         assert_eq!(order("pages"), [1, 3, 2]);
+    }
+
+    #[test]
+    fn names_in_a_pasted_list() {
+        let text = "Wolf, fox  kitsune\nfox\n\"dragon\"\nhttps://e621.net/posts?tags=wolf+solo\nhttps://e621.net/artists/show_or_new?name=Some_Artist\nhttps://example.com/x\nzebra|0|2024-01-01";
+        assert_eq!(follow_names(text), ["wolf", "fox", "kitsune", "dragon", "wolf solo", "some_artist", "zebra"]);
     }
 }

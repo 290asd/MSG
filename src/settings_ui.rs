@@ -19,7 +19,10 @@ const TILE_RADIUS: u8 = 8;
 
 /// Settings › Beta: what is being tried out (CLAUDE.md, "Tiekartta ja beta"). Each one is off until turned on, and
 /// they are grouped like the settings, in the settings' order: (group, key, label).
-const BETA: &[(&str, &str, &str)] = &[("Search", "betaSimilar", "Similar posts in a post's links (e621)")];
+const BETA: &[(&str, &str, &str)] = &[
+    ("Home", "betaFollowImport", "Follow many at once: paste a list of artists or tags (Home › Following)"),
+    ("Search", "betaSimilar", "Similar posts in a post's links (e621)"),
+];
 
 const TABS: [(Tab, char, &str); 11] = [
     (Tab::Appearance, icon::PALETTE, "Appearance"),
@@ -900,6 +903,43 @@ impl App {
         // The mosaic reads the list again when it is next opened.
         if let Some(tags) = remove {
             self.toggle_follow(&tags);
+        }
+        if self.flag("betaFollowImport") {
+            self.follow_many(ui);
+        }
+    }
+
+    /// Beta (18): a pasted list of artists or tags, checked on e621 when it is ticked (session::check_follows).
+    fn follow_many(&mut self, ui: &mut egui::Ui) {
+        let busy = !self.progress.is_empty();
+        theme::group(ui, "Follow many at once", |ui| {
+            ui.add_space(theme::S2);
+            let hint = "Artists or tags: one a line, or separated by commas or spaces. Links (e621, Danbooru) and exported lines like name|… work too.";
+            ui.add(egui::TextEdit::multiline(&mut self.follow_box).hint_text(hint).desired_width(f32::INFINITY).desired_rows(4));
+            ui.add_space(theme::S2);
+            let label = if busy { self.progress.clone() } else { String::new() };
+            theme::row(ui, label, |ui| {
+                if ui.add_enabled_ui(!busy, |ui| theme::button(ui, "Follow")).inner.clicked() {
+                    self.follow_pasted();
+                }
+            });
+        });
+    }
+
+    /// Follows the names in the box: at once, or after e621 has been asked about them. The names it didn't know are
+    /// followed when Follow is pressed again with them.
+    pub fn follow_pasted(&mut self) {
+        let followed: Vec<String> = super::session::reading_list(&self.store).into_iter().map(|(tags, _)| tags).collect();
+        let names: Vec<String> = super::session::follow_names(&self.follow_box).into_iter().filter(|n| !followed.contains(n)).collect();
+        let e621 = super::session::ticked_sites(&self.store).contains(&Site::E621);
+        if names.is_empty() {
+            self.notice("Nothing new to follow.");
+        } else if !e621 || names.iter().all(|n| self.follow_unknown.contains(n)) {
+            let added = self.follow_all(&names);
+            self.notice(format!("Following {added} more."));
+            (self.follow_box, self.follow_unknown) = (String::new(), vec![]);
+        } else {
+            super::session::check_follows(&self.engine, self.tx.clone(), names);
         }
     }
 
