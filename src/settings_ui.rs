@@ -29,6 +29,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Filtering", "betaBlurExplicit", "Blur explicit posts in mosaics until the pointer is over them"),
     ("Filtering", "betaBlacklistLines", "Blacklist as on e621: a line hides a post when all of it matches, with -tag, ~tag, rating:, type: and score:"),
     ("Slideshow", "betaTransitions", "Transitions: how the next picture comes in (follows the Animations speed, Settings › Appearance)"),
+    ("Slideshow", "betaKenBurns", "Slow movement on the pictures while they are shown"),
     ("Slideshow", "betaSlideTime", "Time by the picture: comic pages and text twice as long, a gif to the end of its animation"),
     ("Slideshow", "betaInfoLine", "An info line in the corner: artist, score, day and the place in the list"),
     ("Slideshow", "betaShuffle", "Shuffle any list, from a hotkey or the side panel"),
@@ -811,8 +812,9 @@ impl App {
                     }
                 }
             }
-            // Beta (32): Mixed when nothing is chosen.
+            // Beta (32, 33): Mixed when nothing is chosen.
             "betaTransitions" if on => pick(self, ui, "Transition", "transition", &super::app::TRANSITIONS, 6),
+            "betaKenBurns" if on => pick(self, ui, "Movement", "kenBurns", &super::app::KEN_BURNS, 3),
             _ => {}
         }
     }

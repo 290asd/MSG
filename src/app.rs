@@ -292,6 +292,9 @@ impl Default for OnScreen {
 /// Beta (32): the ways a picture comes in (Settings › Beta), and "random" that takes one of them each time.
 pub const TRANSITIONS: [(&str, &str); 7] = [("fade", "Fade"), ("slide", "Slide"), ("cover", "Cover"), ("zoom", "Zoom"), ("dip", "Dip"), ("wipe", "Wipe"), ("random", "Mixed")];
 
+/// Beta (33): how a still moves while it is shown, and "mixed" that takes one for each picture.
+pub const KEN_BURNS: [(&str, &str); 4] = [("in", "Zoom in"), ("out", "Zoom out"), ("pan", "Pan"), ("mixed", "Mixed")];
+
 /// Beta (32): where and how the picture before and the new one are drawn `k` (0–1) into a change: (place, alpha,
 /// clip) each. `forward`: to the next one, so the new one comes from the right.
 fn transition(style: &str, k: f32, forward: bool, was: egui::Rect, now: egui::Rect, area: egui::Rect) -> [(egui::Rect, f32, egui::Rect); 2] {
@@ -313,6 +316,22 @@ fn transition(style: &str, k: f32, forward: bool, was: egui::Rect, now: egui::Re
     }
 }
 
+/// Beta (33): a still `t` (0–1) of the way through its slow move: in, out or across, in a direction of its own
+/// (`seed`). Mixed, or none chosen: one of the three for each picture.
+fn ken_burns(place: egui::Rect, style: &str, t: f32, seed: u64) -> egui::Rect {
+    let style = match style {
+        "in" | "out" | "pan" => style,
+        _ => ["in", "out", "pan"][(seed % 3) as usize],
+    };
+    let angle = ((seed / 3) % 360) as f32 * std::f32::consts::TAU / 360.0;
+    let drift = Vec2::new(angle.cos(), angle.sin()) * place.size() * 0.05;
+    let (scale, shift) = match style {
+        "out" => (1.12 - 0.12 * t, drift * (1.0 - t)),
+        "pan" => (1.12, drift * (2.0 * t - 1.0)),
+        _ => (1.0 + 0.12 * t, drift * t),
+    };
+    egui::Rect::from_center_size(place.center() + shift, place.size() * scale)
+}
 
 /// What a backup file is opened for (Downloads & storage, the welcome page).
 #[derive(Clone, Copy)]
@@ -2555,6 +2574,17 @@ impl App {
                 let scale = if self.flag("autoFitSlide") { (rect.width() / size.x).min(rect.height() / size.y) } else { 1.0 };
                 showing = url.clone();
                 place = self.zoom_place(ui, &response, rect, size * scale, scale);
+                // Beta (33): it moves slowly while it is shown, unless it is zoomed in by hand.
+                if self.flag("betaKenBurns") && self.zoom.z <= 1.0 {
+                    use std::hash::{Hash, Hasher};
+                    let mut seed = std::collections::hash_map::DefaultHasher::new();
+                    slide.key().hash(&mut seed);
+                    let t = (elapsed.as_secs_f32() / self.number("secondsPerSlide").max(1.0) as f32).min(1.0);
+                    place = ken_burns(place, &self.text("kenBurns"), t, seed.finish());
+                    if t < 1.0 {
+                        ui.ctx().request_repaint();
+                    }
+                }
             }
             Some(State::Failed(e)) => {
                 let text = format!("Couldn't load the picture ({})", e.trim());
@@ -3458,5 +3488,15 @@ mod tests {
         }
         // Back to the one before, the new one comes from the left.
         assert!(transition("slide", 0.0, false, was, now, area)[1].0.right() <= area.left());
+    }
+
+    #[test]
+    fn ken_burns_moves_within_its_range() {
+        let place = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::new(100.0, 100.0));
+        assert_eq!(ken_burns(place, "in", 0.0, 7), place);
+        assert_eq!(ken_burns(place, "out", 1.0, 7), place);
+        assert!((ken_burns(place, "in", 1.0, 7).width() - 112.0).abs() < 0.01 && (ken_burns(place, "pan", 0.5, 7).center() - place.center()).length() < 0.01);
+        // Mixed takes the same one for the same picture.
+        assert_eq!(ken_burns(place, "mixed", 0.3, 42), ken_burns(place, "", 0.3, 42));
     }
 }
