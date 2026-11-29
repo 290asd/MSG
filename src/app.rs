@@ -1757,6 +1757,16 @@ impl App {
                 return;
             }
         }
+        let wait = Duration::from_secs_f64(self.slide_seconds(&slide, &url));
+        if at.elapsed() >= wait {
+            self.move_by(1);
+        } else {
+            ctx.request_repaint_after(wait - at.elapsed());
+        }
+    }
+
+    /// How long the slide stays while the slideshow plays: the tempo, and with the betas the picture's own time.
+    fn slide_seconds(&mut self, slide: &Slide, url: &str) -> f64 {
         let mut wait = self.number("secondsPerSlide").max(1.0);
         // Beta (34): a comic page or text twice as long, and a gif to the end of its animation (whole times through).
         if self.flag("betaSlideTime") {
@@ -1764,19 +1774,30 @@ impl App {
             if !slide.pools.is_empty() || slide.tags.split_whitespace().any(|t| READING.contains(&t)) {
                 wait *= 2.0;
             }
-            if let Some(State::Ready(picture)) = self.media.get(&url).filter(|_| slide.media_type == MediaType::Gif) {
+            if let Some(State::Ready(picture)) = self.media.get(url).filter(|_| slide.media_type == MediaType::Gif) {
                 let length = picture.length().as_secs_f64();
                 if length > 0.0 {
                     wait = (wait / length).ceil() * length;
                 }
             }
         }
-        let wait = Duration::from_secs_f64(wait);
-        if at.elapsed() >= wait {
-            self.move_by(1);
-        } else {
-            ctx.request_repaint_after(wait - at.elapsed());
+        // Beta (39): a long picture as long as it takes to go down it.
+        if let Some(ratio) = self.long_picture(slide, url) {
+            wait *= (ratio / 1.5).max(1.0);
         }
+        wait
+    }
+
+    /// Beta (39): how many times its width a long picture is (2.5 or more), from the picture once it is here.
+    fn long_picture(&mut self, slide: &Slide, url: &str) -> Option<f64> {
+        if !self.flag("betaLongImages") || slide.media_type == MediaType::Video {
+            return None;
+        }
+        let (w, h) = match self.media.get(url) {
+            Some(State::Ready(p)) => (p.size[0] as f64, p.size[1] as f64),
+            _ => (slide.width as f64, slide.height as f64),
+        };
+        (w > 0.0 && h >= 2.5 * w).then(|| h / w)
     }
 
     fn preload(&mut self) {
@@ -2702,15 +2723,23 @@ impl App {
         match self.media.get(&url) {
             Some(State::Ready(picture)) => {
                 let size = Vec2::new(picture.size[0] as f32, picture.size[1] as f32);
-                let scale = self.picture_scale(rect.size(), size);
+                let long = self.long_picture(&slide, &url).is_some();
+                let scale = if long { rect.width() / size.x } else { self.picture_scale(rect.size(), size) };
                 showing = url.clone();
                 place = self.zoom_place(ui, &response, rect, size * scale, scale);
-                // Beta (33): it moves slowly while it is shown, unless it is zoomed in by hand.
-                if self.flag("betaKenBurns") && self.zoom.z <= 1.0 {
+                let t = (elapsed.as_secs_f64() / self.slide_seconds(&slide, &url)).min(1.0) as f32;
+                if long && self.zoom.z <= 1.0 {
+                    // Beta (39): a long picture is gone down from the top while it is shown.
+                    let below = (place.height() - rect.height()).max(0.0);
+                    place = place.translate(Vec2::new(0.0, rect.top() - place.top() - below * t));
+                    if t < 1.0 {
+                        ui.ctx().request_repaint();
+                    }
+                } else if self.flag("betaKenBurns") && self.zoom.z <= 1.0 {
+                    // Beta (33): it moves slowly while it is shown, unless it is zoomed in by hand.
                     use std::hash::{Hash, Hasher};
                     let mut seed = std::collections::hash_map::DefaultHasher::new();
                     slide.key().hash(&mut seed);
-                    let t = (elapsed.as_secs_f32() / self.number("secondsPerSlide").max(1.0) as f32).min(1.0);
                     place = ken_burns(place, &self.text("kenBurns"), t, seed.finish());
                     if t < 1.0 {
                         ui.ctx().request_repaint();
