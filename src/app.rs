@@ -378,6 +378,8 @@ pub struct App {
     pub mode: Mode,
     pub fav: Favorites,
     pub fav_filter_box: String,
+    /// Beta (122): running as the screensaver: since when, and where the pointer was (a move ends it).
+    saver: Option<(Instant, Option<egui::Pos2>)>,
     /// Beta (55, 56): what has been looked at in the slideshow, when it was last changed (it is written now and then),
     /// and the slide noted last.
     pub viewed: super::viewed::Viewed,
@@ -499,7 +501,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, rt: tokio::runtime::Runtime, store: Arc<Store>) -> App {
+    pub fn new(cc: &eframe::CreationContext<'_>, rt: tokio::runtime::Runtime, store: Arc<Store>, saver: bool) -> App {
         let (tx, rx) = channel();
         let ctx = cc.egui_ctx.clone();
         let engine = Engine { rt: rt.handle().clone(), client: super::net::client(), store: store.clone(), wake: Arc::new(move || ctx.request_repaint()) };
@@ -521,6 +523,7 @@ impl App {
             query: String::new(),
             mode: Mode::Slideshow,
             fav_filter_box: String::new(),
+            saver: None,
             viewed: super::viewed::Viewed::load(),
             viewed_changed: None,
             noted: None,
@@ -624,6 +627,14 @@ impl App {
         app.apply_favorite_order();
         app.rebuild_favorites();
         app.refresh_copies();
+        // Beta (122): the screensaver only shows; MSG itself may be open, so none of the start's work is done.
+        if saver {
+            media::SAVER.store(true, std::sync::atomic::Ordering::Relaxed);
+            media::clear_video_files();
+            app.start_saver();
+            app.here = app.screen();
+            return app;
+        }
         media::clear_video_files();
         let (limit, max_age) = (media::disk_limit(&app.store), media::disk_max_age(&app.store));
         std::thread::spawn(move || media::trim_disk_cache(limit, max_age));
@@ -657,6 +668,49 @@ impl App {
         }
         app.here = app.screen();
         app
+    }
+
+    /// Beta (122): the screensaver: the favorites in a random order (without any, the front page), playing, with
+    /// nothing over them.
+    fn start_saver(&mut self) {
+        self.saver = Some((Instant::now(), None));
+        self.show_controls = false;
+        if self.fav.items.is_empty() {
+            self.open_reading();
+        } else {
+            self.fav.random = true;
+            self.open_favorites(true);
+        }
+        self.show_mosaic = false;
+        self.playing = true;
+    }
+
+    /// Beta (122): the screensaver ends at the first key, click, wheel or move of the pointer, after a moment so
+    /// that the start's own events don't end it.
+    fn saver_input(&mut self, ctx: &egui::Context) {
+        const CALM: Duration = Duration::from_millis(1500);
+        let Some((started, at)) = self.saver.as_mut() else { return };
+        ctx.set_cursor_icon(egui::CursorIcon::None);
+        let (pos, pressed) = ctx.input(|i| {
+            let pressed = i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. } | egui::Event::PointerButton { pressed: true, .. } | egui::Event::MouseWheel { .. }));
+            (i.pointer.latest_pos(), pressed)
+        });
+        if started.elapsed() < CALM {
+            *at = pos.or(*at);
+            ctx.request_repaint_after(CALM - started.elapsed());
+            return;
+        }
+        let moved = match (*at, pos) {
+            (Some(a), Some(p)) => (a - p).length() > 12.0,
+            (None, Some(p)) => {
+                *at = Some(p);
+                false
+            }
+            _ => false,
+        };
+        if pressed || moved {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
 
     // ---------- settings ----------
@@ -1860,8 +1914,8 @@ impl App {
         if settled && self.shown_at.is_none() {
             self.shown_at = Some(Instant::now());
         }
-        // Beta (55, 56): looked at for a second in the slideshow (not a private session's).
-        if self.flag("betaSeen") && !self.covered() && !self.flag("betaPrivate") && self.noted.as_ref() != Some(&slide.key()) {
+        // Beta (55, 56): looked at for a second in the slideshow (not a private session's, not the screensaver's).
+        if self.flag("betaSeen") && !self.covered() && !self.flag("betaPrivate") && self.saver.is_none() && self.noted.as_ref() != Some(&slide.key()) {
             match self.shown_at.map(|at| at.elapsed()) {
                 Some(shown) if shown >= Duration::from_secs(1) => {
                     self.noted = Some(slide.key());
@@ -2952,7 +3006,8 @@ impl App {
         }
         let t = tok(ui.ctx());
         let url = self.copies_or(&slide.file_url);
-        let faved = self.fav.contains(&slide);
+        // The screensaver shows only favorites, so it has no hearts.
+        let faved = self.fav.contains(&slide) && self.saver.is_none();
         if slide.media_type == MediaType::Video {
             self.on_screen = OnScreen::default();
             let place = self.video_view(ui, rect, &response);
@@ -3633,12 +3688,12 @@ fn with_tag(query: &str, tag: &str) -> String {
     format!("{}{prefix}{tag} ", &query[..start])
 }
 
-/// The heart of a favorite, in the corner of its picture.
 /// Beta (82): how a collection keeps a post: its site and id.
 pub fn post_key(slide: &Slide) -> String {
     format!("{}/{}", slide.site_id, super::slide::id_text(&slide.id))
 }
 
+/// The heart of a favorite, in the corner of its picture.
 fn fave_mark(ui: &egui::Ui, picture: egui::Rect) {
     let t = tok(ui.ctx());
     let box_ = egui::Rect::from_min_size(egui::pos2(picture.right() - 36.0, picture.top() + 10.0), Vec2::splat(26.0));
@@ -3680,7 +3735,12 @@ impl eframe::App for App {
         }
         self.media.poll(&ctx);
         self.handle_messages();
-        self.handle_keys(&ctx);
+        // The screensaver's keys only end it (beta 122).
+        if self.saver.is_some() {
+            self.saver_input(&ctx);
+        } else {
+            self.handle_keys(&ctx);
+        }
         // Beta (117): a size set with Ctrl + and Ctrl − (or the slider) is kept for the next start.
         if self.flag("betaUiScale") && (ctx.zoom_factor() as f64 - self.number("uiScale")).abs() > 0.001 {
             self.set("uiScale", json!(ctx.zoom_factor()));
@@ -3756,7 +3816,9 @@ impl eframe::App for App {
         self.page_fade(&ctx);
         self.test_hook(&ctx);
         self.test_script(&ctx);
-        self.toasts(&ctx);
+        if self.saver.is_none() {
+            self.toasts(&ctx);
+        }
     }
 
     /// The pages only: the slideshow's strip (`roll.rs`) takes the touchpad as it comes.

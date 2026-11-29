@@ -21,8 +21,9 @@ pub struct Store {
     pub imported: bool,
     /// settings.json couldn't be read, so it was moved here and MSG started empty.
     pub broken: Option<PathBuf>,
-    /// Held while the program runs; Windows releases it when the process ends, even after a crash.
-    _lock: std::fs::File,
+    /// Held while the program runs; Windows releases it when the process ends, even after a crash. None when only
+    /// looking (the screensaver, beta 122), which never writes.
+    _lock: Option<std::fs::File>,
 }
 
 impl Store {
@@ -69,12 +70,30 @@ impl Store {
             first_run: fresh,
             imported,
             broken,
-            _lock: lock,
+            _lock: Some(lock),
         });
         if fresh {
             store.save();
         }
         Ok(store)
+    }
+
+    /// Beta (122): the settings to look at only, while MSG itself may be open (the screensaver): no lock, and
+    /// nothing is ever written.
+    pub fn load_to_look(dir: PathBuf) -> Arc<Store> {
+        let file = dir.join("settings.json");
+        let data = std::fs::read(&file).ok().and_then(|b| parse(&b)).unwrap_or_default();
+        Arc::new(Store {
+            data: Mutex::new(data),
+            file,
+            pending: AtomicBool::new(false),
+            changed: Mutex::new(Instant::now()),
+            writing: Mutex::new(()),
+            first_run: false,
+            imported: false,
+            broken: None,
+            _lock: None,
+        })
     }
 
     /// Writes the file once nothing has changed for 300 ms.
@@ -100,7 +119,8 @@ impl Store {
     /// Writes right away if a write is waiting; also called on quit.
     pub fn flush(&self) {
         let _writing = self.writing.lock().unwrap();
-        if !self.pending.swap(false, Ordering::SeqCst) {
+        // Only looking (load_to_look): the file stays as it is.
+        if !self.pending.swap(false, Ordering::SeqCst) || self._lock.is_none() {
             return;
         }
         // A copy is quicker than the JSON, so the window waits for the lock only that long.

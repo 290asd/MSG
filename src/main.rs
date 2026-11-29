@@ -44,8 +44,15 @@ fn report_panics() {
 
 fn main() -> eframe::Result {
     report_panics();
+    // Beta (122): as a screensaver (MSG.scr) Windows gives /s to show it and /p for its small preview, which isn't
+    // drawn; anything else (/c, configure) is MSG as usual.
+    let arg = std::env::args().nth(1).map(|a| a.to_lowercase());
+    if arg.as_deref().is_some_and(|a| a.starts_with("/p")) {
+        return Ok(());
+    }
+    let saver = arg.as_deref().is_some_and(|a| a.starts_with("/s"));
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().expect("async runtime");
-    let store = match store::Store::load(files::user_data(), files::legacy_dir()) {
+    let store = match if saver { Ok(store::Store::load_to_look(files::user_data())) } else { store::Store::load(files::user_data(), files::legacy_dir()) } {
         Ok(store) => store,
         Err(e) => {
             rfd::MessageDialog::new().set_title("MSG").set_description(e).set_level(rfd::MessageLevel::Error).show();
@@ -53,13 +60,13 @@ fn main() -> eframe::Result {
         }
     };
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../img/msg_icon_256.png")).ok();
-    let mut viewport = eframe::egui::ViewportBuilder::default().with_inner_size([1280.0, 900.0]).with_min_inner_size([640.0, 480.0]).with_title("MSG");
+    let mut viewport = eframe::egui::ViewportBuilder::default().with_inner_size([1280.0, 900.0]).with_min_inner_size([640.0, 480.0]).with_title("MSG").with_fullscreen(saver);
     if let Some(icon) = icon {
         viewport = viewport.with_icon(icon);
     }
     eframe::run_native(
         "MSG",
         eframe::NativeOptions { viewport, ..Default::default() },
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, rt, store)))),
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, rt, store, saver)))),
     )
 }

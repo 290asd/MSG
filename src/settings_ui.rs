@@ -33,6 +33,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Filtering", "betaBlacklistLines", "Blacklist as on e621: a line hides a post when all of it matches, with -tag, ~tag, rating:, type: and score:"),
     ("Slideshow", "betaLongImages", "Long pictures (comic strips, webtoons) fitted to the width and gone down while they are shown, for longer"),
     ("Slideshow", "betaNotes", "Notes and translations over the picture (e621, Danbooru): the pointer over a box shows its text"),
+    ("Slideshow", "betaScreensaver", "A screensaver: MSG.scr shows your favorites while the computer rests"),
     ("Slideshow", "betaFitModes", "Ways to fit the picture: fill, width, height, own size, not larger (F and the side panel's button go through them)"),
     ("Slideshow", "betaTransitions", "Transitions: how the next picture comes in (follows the Animations speed, Settings › Appearance)"),
     ("Slideshow", "betaKenBurns", "Slow movement on the pictures while they are shown"),
@@ -942,6 +943,23 @@ impl App {
             "betaTransitions" if on => pick(self, ui, "Transition", "transition", &super::app::TRANSITIONS, 6),
             "betaKenBurns" if on => pick(self, ui, "Movement", "kenBurns", &super::app::KEN_BURNS, 3),
             "betaFitModes" if on => pick(self, ui, "Fit", "fitMode", &super::app::FIT_MODES, 0),
+            // Beta (122): a copy of this exe as MSG.scr, which Windows's right-click Install takes as the screensaver.
+            "betaScreensaver" if on => {
+                theme::row(ui, "MSG.scr in MSG's local folder", |ui| {
+                    if theme::button(ui, "Make").clicked() {
+                        let target = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join("MSG").join("MSG.scr");
+                        let made = std::env::current_exe().and_then(|exe| std::fs::create_dir_all(target.parent().unwrap_or(&target)).and_then(|_| std::fs::copy(exe, &target)));
+                        match made {
+                            Ok(_) => {
+                                use std::os::windows::process::CommandExt;
+                                let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", target.display())).spawn();
+                            }
+                            Err(e) => self.notice(format!("MSG.scr couldn't be made ({e}).")),
+                        }
+                    }
+                });
+                theme::note(ui, "Right-click MSG.scr and choose Install. It shows your favorites in a random order (without any, the front page), and a key, a click or a move of the mouse ends it. Make it again after an update.");
+            }
             // Beta (55, 56).
             "betaSeen" if on => {
                 self.check(ui, "hideSeen", "Leave out what has been looked at already (searches and the front page)");

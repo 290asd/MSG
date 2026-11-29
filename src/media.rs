@@ -115,8 +115,11 @@ impl Drop for TempVideo {
     }
 }
 
+/// Beta (122): the screensaver keeps its videos apart, since MSG itself may be open with its own.
+pub static SAVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn video_dir() -> PathBuf {
-    std::env::temp_dir().join("MSG-video")
+    std::env::temp_dir().join(if SAVER.load(std::sync::atomic::Ordering::Relaxed) { "MSG-saver-video" } else { "MSG-video" })
 }
 
 /// What a crash left behind goes when the program starts.
