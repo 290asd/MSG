@@ -301,7 +301,8 @@ pub const FIT_MODES: [(&str, &str); 6] = [("fit", "Fit"), ("fill", "Fill"), ("wi
 /// Beta (32): where and how the picture before and the new one are drawn `k` (0–1) into a change: (place, alpha,
 /// clip) each. `forward`: to the next one, so the new one comes from the right.
 fn transition(style: &str, k: f32, forward: bool, was: egui::Rect, now: egui::Rect, area: egui::Rect) -> [(egui::Rect, f32, egui::Rect); 2] {
-    let e = k * k * (3.0 - 2.0 * k);
+    // Fast from the start and settling at the end, so a change feels at once.
+    let e = 1.0 - (1.0 - k).powi(3);
     let side = if forward { area.width() } else { -area.width() };
     let grow = |r: egui::Rect, s: f32| egui::Rect::from_center_size(r.center(), r.size() * s);
     match style {
@@ -2790,7 +2791,8 @@ impl App {
             self.on_screen = OnScreen { url: showing.clone(), was: was.url, was_rect: was.rect, rect: place, at: Some(Instant::now()), post: slide.key(), style, forward: self.step >= 0 };
         }
         self.on_screen.rect = place;
-        let length = theme::smooth() * if self.flag("betaTransitions") { 4.5 } else { 1.0 };
+        // Beta (32): snappy, about a fifth of a second with the Fast animations.
+        let length = theme::smooth() * if self.flag("betaTransitions") { 2.0 } else { 1.0 };
         let k = match (self.on_screen.at, length > 0.0 && !self.on_screen.was.is_empty()) {
             (Some(at), true) => (at.elapsed().as_secs_f32() / length).min(1.0),
             _ => 1.0,
