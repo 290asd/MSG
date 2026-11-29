@@ -939,8 +939,8 @@ impl App {
                     }
                 }
             }
-            // Beta (32, 33): Mixed when nothing is chosen.
-            "betaTransitions" if on => pick(self, ui, "Transition", "transition", &super::app::TRANSITIONS, 6),
+            // Beta (32): Fade when nothing is chosen; (33) Mixed.
+            "betaTransitions" if on => pick(self, ui, "Transition", "transition", &super::app::TRANSITIONS, 0),
             "betaKenBurns" if on => pick(self, ui, "Movement", "kenBurns", &super::app::KEN_BURNS, 3),
             "betaFitModes" if on => pick(self, ui, "Fit", "fitMode", &super::app::FIT_MODES, 0),
             // Beta (122): a copy of this exe as MSG.scr, which Windows's right-click Install takes as the screensaver.

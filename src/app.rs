@@ -291,8 +291,8 @@ impl Default for OnScreen {
     }
 }
 
-/// Beta (32): the ways a picture comes in (Settings › Beta), and "random" that takes one of them each time.
-pub const TRANSITIONS: [(&str, &str); 7] = [("fade", "Fade"), ("slide", "Slide"), ("cover", "Cover"), ("zoom", "Zoom"), ("dip", "Dip"), ("wipe", "Wipe"), ("random", "Mixed")];
+/// Beta (32): the ways a picture comes in (Settings › Beta). The user kept these two of the seven tried.
+pub const TRANSITIONS: [(&str, &str); 2] = [("fade", "Fade"), ("slide", "Slide")];
 
 /// Beta (33): how a still moves while it is shown, and "mixed" that takes one for each picture.
 pub const KEN_BURNS: [(&str, &str); 4] = [("in", "Zoom in"), ("out", "Zoom out"), ("pan", "Pan"), ("mixed", "Mixed")];
@@ -306,17 +306,8 @@ fn transition(style: &str, k: f32, forward: bool, was: egui::Rect, now: egui::Re
     // Fast from the start and settling at the end, so a change feels at once.
     let e = 1.0 - (1.0 - k).powi(3);
     let side = if forward { area.width() } else { -area.width() };
-    let grow = |r: egui::Rect, s: f32| egui::Rect::from_center_size(r.center(), r.size() * s);
     match style {
         "slide" => [(was.translate(Vec2::new(-side * e, 0.0)), 1.0, area), (now.translate(Vec2::new(side * (1.0 - e), 0.0)), 1.0, area)],
-        "cover" => [(was, 1.0, area), (now.translate(Vec2::new(side * (1.0 - e), 0.0)), 1.0, area)],
-        "zoom" => [(grow(was, 1.0 + 0.12 * e), 1.0 - e, area), (grow(now, 0.88 + 0.12 * e), e, area)],
-        "dip" => [(was, (1.0 - 2.0 * k).max(0.0), area), (now, (2.0 * k - 1.0).max(0.0), area)],
-        "wipe" => {
-            let edge = if forward { area.left() + area.width() * e } else { area.right() - area.width() * e };
-            let clip = if forward { egui::Rect::from_min_max(area.min, egui::pos2(edge, area.bottom())) } else { egui::Rect::from_min_max(egui::pos2(edge, area.top()), area.max) };
-            [(was, 1.0, area), (now, 1.0, clip)]
-        }
         // The old one stays nearly whole until the new one covers it: no dip towards the background halfway.
         _ => [(was, 1.0 - k * k * k, area), (now, k, area)],
     }
@@ -3011,17 +3002,12 @@ impl App {
         self.draw_picture(&cut, place, url, alpha, elapsed);
     }
 
-    /// Beta (32): the transition chosen in Settings › Beta (Mixed, or none chosen: one of them at random), else the
-    /// plain fade.
+    /// Beta (32): the transition chosen in Settings › Beta, else (and for a style no longer offered) the fade.
     fn transition_style(&self) -> &'static str {
-        use rand::seq::SliceRandom;
-        if !self.flag("betaTransitions") {
-            return "fade";
-        }
-        let chosen = self.text("transition");
-        match TRANSITIONS.iter().find(|t| t.0 == chosen && t.0 != "random") {
-            Some(t) => t.0,
-            None => TRANSITIONS[..6].choose(&mut rand::thread_rng()).map_or("fade", |t| t.0),
+        if self.flag("betaTransitions") && self.text("transition") == "slide" {
+            "slide"
+        } else {
+            "fade"
         }
     }
 
@@ -4025,7 +4011,7 @@ mod tests {
         for (style, _) in TRANSITIONS {
             let [old, new] = transition(style, 0.0, true, was, now, area);
             assert!(old.1 > 0.99 && old.0 == was, "{style} starts with the old one whole");
-            assert!(new.1 < 0.01 || new.0.left() >= area.right() || new.2.width() <= 0.0 || style == "random", "{style} starts with the new one hidden");
+            assert!(new.1 < 0.01 || new.0.left() >= area.right(), "{style} starts with the new one hidden");
             let [_, new] = transition(style, 1.0, true, was, now, area);
             assert!(new.1 > 0.99 && new.0 == now && new.2.contains_rect(now), "{style} ends with the new one in place");
         }
