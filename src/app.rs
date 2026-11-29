@@ -420,6 +420,8 @@ pub struct App {
     pub follow_find: String,
     /// Beta (85): the favorites removed at once, and where they were (in the list, in the view), for putting back.
     removed: Vec<(Slide, (usize, usize))>,
+    /// Beta (43): the posts' notes, once asked (an empty list until they come, or when there are none).
+    notes: HashMap<(String, String), Vec<session::Note>>,
     /// Beta (31): the saved pools' page counts on e621 now, asked once when the pools page is first opened.
     pub pool_counts: HashMap<u64, usize>,
     pub pool_counts_asked: bool,
@@ -532,6 +534,7 @@ impl App {
             follow_unknown: vec![],
             follow_find: String::new(),
             removed: vec![],
+            notes: HashMap::new(),
             pool_counts: HashMap::new(),
             pool_counts_asked: false,
             recording: None,
@@ -1202,6 +1205,9 @@ impl App {
                 Msg::Notice(text) => self.notice(text),
                 Msg::Search { text, site } => self.start_search_on(&text, Some(site)),
                 Msg::PoolCounts(counts) => self.pool_counts.extend(counts),
+                Msg::Notes { key, notes } => {
+                    self.notes.insert(key, notes);
+                }
                 Msg::Follow { names, unknown, error } => {
                     let added = self.follow_all(&names);
                     self.notice(match &error {
@@ -2607,6 +2613,28 @@ impl App {
         self.notice(format!("Fit: {}", FIT_MODES[n].1));
     }
 
+    /// Beta (43): the post's notes as boxes over the picture (asked for the first time it is shown); the pointer over
+    /// one shows what it says.
+    fn draw_notes(&mut self, ui: &mut egui::Ui, slide: &Slide, place: egui::Rect) {
+        if !matches!(slide.site_id.as_str(), "E621" | "DANB") || slide.width <= 0 || slide.height <= 0 {
+            return;
+        }
+        let key = slide.key();
+        let Some(notes) = self.notes.get(&key) else {
+            self.notes.insert(key, vec![]);
+            return session::notes(&self.engine, self.tx.clone(), slide);
+        };
+        let scale = Vec2::new(place.width() / slide.width as f32, place.height() / slide.height as f32);
+        for (n, note) in notes.iter().enumerate() {
+            let [x, y, w, h] = note.rect;
+            let at = egui::Rect::from_min_size(place.min + Vec2::new(x, y) * scale, Vec2::new(w, h) * scale);
+            let response = ui.interact(at, egui::Id::new(("note", n)), Sense::hover());
+            let fill = Color32::from_rgba_unmultiplied(255, 250, 220, if response.hovered() { 70 } else { 28 });
+            ui.painter().rect(at, 2.0, fill, egui::Stroke::new(1.0, Color32::from_black_alpha(140)), egui::StrokeKind::Inside);
+            response.on_hover_text(&note.text);
+        }
+    }
+
     /// A picture in `place` with `alpha`, cut to `clip` (a change of slide).
     fn draw_clipped(&mut self, ui: &mut egui::Ui, (place, alpha, clip): (egui::Rect, f32, egui::Rect), url: &str, elapsed: Duration) {
         let mut cut = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()));
@@ -2719,6 +2747,9 @@ impl App {
             self.draw_clipped(ui, new, &showing, elapsed);
         } else {
             self.draw_picture(ui, place, &showing, 1.0, elapsed);
+            if self.flag("betaNotes") {
+                self.draw_notes(ui, &slide, place);
+            }
         }
         if faved {
             fave_mark(ui, place);

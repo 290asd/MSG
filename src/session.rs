@@ -6,7 +6,7 @@ use super::net;
 use super::sites::{self, Config, Cursor, Pool, Site};
 use super::slide::Slide;
 use crate::store::Store;
-use regex::RegexBuilder;
+use regex::{Regex, RegexBuilder};
 use reqwest::Client;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -96,6 +96,8 @@ pub enum Msg {
     Search { text: String, site: Site },
     /// The saved pools' page counts on e621 now (beta 31), by pool id.
     PoolCounts(HashMap<u64, usize>),
+    /// A post's notes (beta 43).
+    Notes { key: (String, String), notes: Vec<Note> },
     /// A pasted list checked on e621: the names to follow (renamed ones by their new name), those e621 doesn't
     /// know, and why it couldn't be asked.
     Follow { names: Vec<String>, unknown: Vec<String>, error: Option<String> },
@@ -572,6 +574,49 @@ pub async fn first_slide(engine: &Engine, sites: Vec<Site>, text: &str) -> Optio
     .await
 }
 
+/// Beta (43): a note on a post: where it is in the picture's own pixels (x, y, width, height) and what it says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Note {
+    pub rect: [f32; 4],
+    pub text: String,
+}
+
+/// Beta (43): the post's notes (translations, text) from e621 or Danbooru, as Msg::Notes. None when they can't be
+/// read; the next run asks again.
+pub fn notes(engine: &Engine, tx: Sender<Msg>, slide: &Slide) {
+    let base = match slide.site_id.as_str() {
+        "E621" => "https://e621.net",
+        "DANB" => "https://danbooru.donmai.us",
+        _ => return,
+    };
+    let url = format!("{base}/notes.json?search%5Bpost_id%5D={}&search%5Bis_active%5D=true&limit=100", super::slide::id_text(&slide.id));
+    let (engine, key) = (engine.clone(), slide.key());
+    engine.rt.clone().spawn(async move {
+        let notes = net::get_text(&engine.client, &engine.store, &url).await.map(|body| parse_notes(&body)).unwrap_or_default();
+        let _ = tx.send(Msg::Notes { key, notes });
+        engine.wake();
+    });
+}
+
+fn parse_notes(body: &str) -> Vec<Note> {
+    let list: Value = serde_json::from_str(body).unwrap_or_default();
+    let number = |n: &Value, key: &str| n[key].as_f64().map(|v| v as f32);
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|n| n["is_active"] != false)
+        .filter_map(|n| Some(Note { rect: [number(n, "x")?, number(n, "y")?, number(n, "width")?, number(n, "height")?], text: plain(n["body"].as_str()?) }))
+        .collect()
+}
+
+/// A note's body as plain text: lines for <br> and </p>, no other tags, the usual entities.
+fn plain(html: &str) -> String {
+    let lined = Regex::new(r"(?i)<br\s*/?>|</p>").expect("line pattern").replace_all(html, "\n").into_owned();
+    let text = Regex::new(r"<[^>]*>").expect("tag pattern").replace_all(&lined, "").into_owned();
+    let text = text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ").replace("&amp;", "&");
+    text.trim().to_string()
+}
+
 /// Beta (31): how many pages the saved pools have on e621 now, 100 pools a request. Read-only.
 pub fn pool_counts(engine: &Engine, tx: Sender<Msg>, ids: Vec<u64>) {
     if engine.store.flag("offlineMode") || ids.is_empty() {
@@ -778,6 +823,14 @@ mod tests {
         assert_eq!(order("added"), [3, 2, 1]);
         assert_eq!(order("name"), [2, 1, 3]);
         assert_eq!(order("pages"), [1, 3, 2]);
+    }
+
+    #[test]
+    fn notes_as_boxes_and_plain_text() {
+        let body = r#"[{"x":118,"y":829,"width":73,"height":25,"is_active":true,"body":"<i>fidget</i><br>Tom &amp; Jerry"},
+            {"x":1,"y":2,"width":3,"height":4,"is_active":false,"body":"old"}, {"x":5,"body":"no size"}]"#;
+        assert_eq!(parse_notes(body), [Note { rect: [118.0, 829.0, 73.0, 25.0], text: "fidget\nTom & Jerry".into() }]);
+        assert!(parse_notes("{}").is_empty());
     }
 
     #[test]
