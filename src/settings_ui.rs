@@ -22,6 +22,7 @@ const TILE_RADIUS: u8 = 8;
 const BETA: &[(&str, &str, &str)] = &[
     ("Home", "betaFollowImport", "Follow many at once: paste a list of artists or tags (Home › Following)"),
     ("Home", "betaHotDays", "Hottest of earlier days, weeks …: ◀ and ▶ by the Hottest switch"),
+    ("Home", "betaFollowTools", "Following: find, sort A–Z, and pause a followed search (kept on the list, but not read)"),
     ("Home", "betaThrowback", "Throwback: the front page mosaic starts with favorites posted on this day in earlier years, or one old favorite"),
     ("Search", "betaSimilar", "Similar posts in a post's links (e621)"),
     ("Filtering", "betaBlurExplicit", "Blur explicit posts in mosaics until the pointer is over them"),
@@ -905,17 +906,43 @@ impl App {
     /// The mosaic's part of the top bar, right to left (see top_bar); the search or favorites bar comes after it.
     /// What the reading list follows, and stopping it (Settings → Home).
     fn following(&mut self, ui: &mut egui::Ui) {
-        let list = super::session::reading_list(&self.store);
-        let mut remove = None;
-        theme::group(ui, "Following", |ui| {
-            if list.is_empty() {
-                theme::row(ui, "Nothing followed yet. Search for an artist or tag and press Follow.", |_| {});
+        let mut list = super::session::following(&self.store);
+        let (total, tools) = (list.len(), self.flag("betaFollowTools"));
+        // Beta (19): a word to find and the order.
+        let az = self.text("followingSort") == "az";
+        if tools {
+            let find = self.follow_find.trim().to_lowercase().replace(' ', "_");
+            list.retain(|(tags, _, _)| tags.contains(&find));
+            if az {
+                list.sort_by(|a, b| a.0.cmp(&b.0));
             }
-            for (tags, sites) in &list {
+        }
+        let (mut remove, mut pause) = (None, None);
+        theme::group(ui, "Following", |ui| {
+            if total == 0 {
+                theme::row(ui, "Nothing followed yet. Search for an artist or tag and press Follow.", |_| {});
+            } else if tools {
+                theme::row(ui, format!("{total} followed"), |ui| {
+                    if let Some(n) = theme::choice(ui, &["Added", "A–Z"], usize::from(az)) {
+                        self.set("followingSort", json!(["added", "az"][n]));
+                    }
+                    ui.add(egui::TextEdit::singleline(&mut self.follow_find).hint_text("Find…").desired_width(200.0));
+                });
+            }
+            for (tags, sites, paused) in &list {
                 let names: Vec<&str> = sites.iter().map(|s| s.name()).collect();
-                theme::row(ui, format!("{}  ·  {}", tags.replace('_', " "), names.join(", ")), |ui| {
+                let mut text = RichText::new(format!("{}  ·  {}{}", tags.replace('_', " "), names.join(", "), if *paused { "  ·  paused" } else { "" }));
+                if *paused {
+                    text = text.color(tok(ui.ctx()).muted);
+                }
+                theme::row(ui, text, |ui| {
                     if theme::icon_button(ui, icon::CLOSE, "Stop following", false).clicked() {
                         remove = Some(tags.clone());
+                    }
+                    // Beta (20): kept on the list but not read.
+                    let tip = if *paused { "Read it again" } else { "Pause: keep it here, but don't read it" };
+                    if tools && theme::icon_button(ui, if *paused { icon::PLAY } else { icon::PAUSE }, tip, false).clicked() {
+                        pause = Some(tags.clone());
                     }
                 });
             }
@@ -923,6 +950,9 @@ impl App {
         // The mosaic reads the list again when it is next opened.
         if let Some(tags) = remove {
             self.toggle_follow(&tags);
+        }
+        if let Some(tags) = pause {
+            self.toggle_pause(&tags);
         }
         if self.flag("betaFollowImport") {
             self.follow_many(ui);
@@ -949,7 +979,7 @@ impl App {
     /// Follows the names in the box: at once, or after e621 has been asked about them. The names it didn't know are
     /// followed when Follow is pressed again with them.
     pub fn follow_pasted(&mut self) {
-        let followed: Vec<String> = super::session::reading_list(&self.store).into_iter().map(|(tags, _)| tags).collect();
+        let followed: Vec<String> = super::session::following(&self.store).into_iter().map(|(tags, _, _)| tags).collect();
         let names: Vec<String> = super::session::follow_names(&self.follow_box).into_iter().filter(|n| !followed.contains(n)).collect();
         let e621 = super::session::ticked_sites(&self.store).contains(&Site::E621);
         if names.is_empty() {
@@ -1034,7 +1064,7 @@ impl App {
                     silhouette(ui, cell, false, 1.0);
                 }
                 return;
-            } else if self.reading_list && super::session::reading_list(&self.store).is_empty() {
+            } else if self.reading_list && super::session::following(&self.store).is_empty() {
                 "Nothing followed yet. Search for an artist or tag and press Follow."
             } else {
                 "No posts."

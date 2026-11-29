@@ -364,6 +364,8 @@ pub struct App {
     /// (following them again follows them anyway).
     pub follow_box: String,
     pub follow_unknown: Vec<String>,
+    /// Beta (19): the word Home › Following is narrowed to.
+    pub follow_find: String,
     pub recording: Option<(String, usize)>,
     suggest: Suggest,
     /// The reading list as it was left (and the slide it was on), so that Home is there at once.
@@ -471,6 +473,7 @@ impl App {
             progress: String::new(),
             follow_box: String::new(),
             follow_unknown: vec![],
+            follow_find: String::new(),
             recording: None,
             suggest: Suggest::default(),
             home_kept: None,
@@ -1008,9 +1011,14 @@ impl App {
         let (old, mut kept): (Vec<Value>, Vec<Value>) = list.into_iter().partition(|e| e["auto"] == true);
         let ignored = self.store.get("readingListIgnored").and_then(|v| v.as_array().cloned()).unwrap_or_default();
         let skip: HashSet<String> = ignored.iter().chain(kept.iter().map(|e| &e["tags"])).filter_map(|t| t.as_str().map(String::from)).collect();
+        // A paused one stays paused (beta 20).
+        let paused: HashSet<&str> = old.iter().filter(|e| e["paused"] == true).filter_map(|e| e["tags"].as_str()).collect();
         let new: Vec<Value> = favorites::top_artists(&self.fav.items, &skip, self.auto_follow_limit() as usize)
             .into_iter()
-            .map(|(tags, sites)| json!({"tags": tags, "sites": sites, "auto": true}))
+            .map(|(tags, sites)| match paused.contains(tags.as_str()) {
+                true => json!({"tags": tags, "sites": sites, "auto": true, "paused": true}),
+                false => json!({"tags": tags, "sites": sites, "auto": true}),
+            })
             .collect();
         if new == old {
             return false;
@@ -1036,6 +1044,18 @@ impl App {
         }
         self.set("readingList", Value::Array(list));
         self.set("readingListIgnored", Value::Array(ignored));
+    }
+
+    /// Beta (20): the followed search stays on the list but isn't read, or is read again.
+    pub fn toggle_pause(&mut self, tags: &str) {
+        self.home_kept = None;
+        let mut list: Vec<Value> = self.store.get("readingList").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        if let Some(entry) = list.iter_mut().filter_map(Value::as_object_mut).find(|e| e.get("tags").and_then(Value::as_str) == Some(tags)) {
+            if entry.remove("paused").is_none() {
+                entry.insert("paused".into(), json!(true));
+            }
+        }
+        self.set("readingList", Value::Array(list));
     }
 
     /// Follows these searches (on the ticked sites), those not followed yet. Returns how many.
@@ -1696,7 +1716,7 @@ impl App {
                 self.save_pool(pool.0, pool.1, pool.2, cover);
             }
         } else if let Some(tags) = self.search.as_ref().map(|s| s.text.clone()).filter(|t| !t.is_empty() && !self.reading_list && !t.starts_with(HOT_QUERY)) {
-            let following = session::reading_list(&self.store).iter().any(|(t, _)| *t == tags);
+            let following = session::following(&self.store).iter().any(|(t, _, _)| *t == tags);
             let word = if self.compact(ui) { "" } else if following { "Following" } else { "Follow" };
             let text = (theme::glyph(if following { icon::FOLLOWING } else { icon::FOLLOW }, 14.0), word);
             if theme::button(ui, text).on_hover_text("The reading list shows the newest posts of what you follow.").clicked() {
@@ -2934,6 +2954,8 @@ impl App {
             match action.split_once('=') {
                 Some(("shot", name)) => ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(name.to_string()))),
                 Some(("tab", name)) => self.open_tab(name),
+                // Home › Following: pause or read again (beta).
+                Some(("pause", tags)) => self.toggle_pause(tags),
                 // Hottest that many periods back (beta).
                 Some(("hot", back)) => {
                     self.hot_back = back.parse().unwrap_or(0);

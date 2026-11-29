@@ -58,12 +58,18 @@ pub fn ticked_sites(store: &Store) -> Vec<Site> {
     }
 }
 
-/// settings.json → readingList: the followed searches (artists, tags) and the sites each is searched on.
-pub fn reading_list(store: &Store) -> Vec<(String, Vec<Site>)> {
+/// settings.json → readingList: the followed searches (artists, tags), the sites each is searched on, and whether
+/// it is paused (beta 20: kept on the list but not read).
+pub fn following(store: &Store) -> Vec<(String, Vec<Site>, bool)> {
     let list = store.get("readingList").and_then(|v| v.as_array().cloned()).unwrap_or_default();
     list.iter()
-        .filter_map(|e| Some((e["tags"].as_str()?.to_string(), e["sites"].as_array()?.iter().filter_map(|s| s.as_str().and_then(Site::from_id)).collect())))
+        .filter_map(|e| Some((e["tags"].as_str()?.to_string(), e["sites"].as_array()?.iter().filter_map(|s| s.as_str().and_then(Site::from_id)).collect(), e["paused"] == true)))
         .collect()
+}
+
+/// The followed searches that are read: all but the paused ones.
+pub fn reading_list(store: &Store) -> Vec<(String, Vec<Site>)> {
+    following(store).into_iter().filter(|f| !f.2).map(|(tags, sites, _)| (tags, sites)).collect()
 }
 
 /// What background work tells the window.
@@ -722,6 +728,10 @@ mod tests {
         assert_eq!(words, [2, 40, 1]);
         // Only a change in what it reads makes it another search.
         assert!(search.same_as(&Search::many(2, &reading_list(&store), &store)));
+        // A paused one (beta) is listed but not read.
+        let paused = serde_json::json!([{"tags": "a", "sites": ["E621"], "paused": true}, {"tags": "b", "sites": ["E621"]}]);
+        store.data.lock().unwrap().insert("readingList".into(), paused);
+        assert_eq!((following(&store).len(), reading_list(&store)), (2, vec![("b".to_string(), vec![Site::E621])]));
         store.data.lock().unwrap().insert("readingList".into(), serde_json::json!([{"tags": "a", "sites": ["E621"]}]));
         assert!(!search.same_as(&Search::many(1, &reading_list(&store), &store)));
         let plain = Search::new(1, "x", vec![Site::E621], &store);
