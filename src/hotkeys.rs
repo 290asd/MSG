@@ -15,7 +15,7 @@ pub struct Action {
     pub defaults: &'static [u32],
 }
 
-pub const ACTIONS: [Action; 26] = [
+pub const ACTIONS: [Action; 27] = [
     Action { id: "previous", label: "Previous", defaults: &[37, 65] },
     Action { id: "next", label: "Next", defaults: &[39, 68] },
     Action { id: "back10", label: "Back 10", defaults: &[87] },
@@ -43,6 +43,7 @@ pub const ACTIONS: [Action; 26] = [
     Action { id: "undoUnfave", label: "Put the removed favorite back", defaults: &[CTRL + 90] },
     Action { id: "mute", label: "Sound off / on", defaults: &[77] },
     Action { id: "fullscreen", label: "Fullscreen", defaults: &[122] },
+    Action { id: "present", label: "Present: only safe posts, nothing over them, the other keys locked", defaults: &[116] },
 ];
 
 /// The Settings › Beta switch an action belongs to: without it the action isn't listed and its key does nothing.
@@ -54,6 +55,7 @@ pub fn beta_of(id: &str) -> Option<&'static str> {
         "panic" => Some("betaPanicKey"),
         "unfave" | "undoUnfave" => Some("betaCleanup"),
         "mute" | "fullscreen" => Some("betaMoreKeys"),
+        "present" => Some("betaPresent"),
         _ => None,
     }
 }

@@ -34,6 +34,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Slideshow", "betaLongImages", "Long pictures (comic strips, webtoons) fitted to the width and gone down while they are shown, for longer"),
     ("Slideshow", "betaNotes", "Notes and translations over the picture (e621, Danbooru): the pointer over a box shows its text"),
     ("Slideshow", "betaScreensaver", "A screensaver: MSG.scr shows your favorites while the computer rests"),
+    ("Slideshow", "betaPresent", "Presenting (F5): only posts their sites rated safe, in fullscreen with nothing over them; only ← → and Space work until F5 again"),
     ("Slideshow", "betaFitModes", "Ways to fit the picture: fill, width, height, own size, not larger (F and the side panel's button go through them)"),
     ("Slideshow", "betaTransitions", "Transitions: how the next picture comes in (follows the Animations speed, Settings › Appearance)"),
     ("Slideshow", "betaKenBurns", "Slow movement on the pictures while they are shown"),

@@ -185,6 +185,11 @@ impl Config {
     }
 }
 
+/// Beta (126): a rating safe to show anyone. Stricter than the filter's first letter: Gelbooru's "sensitive" isn't.
+pub fn safe_rating(rating: &str) -> bool {
+    matches!(rating, "s" | "safe" | "g" | "general")
+}
+
 /// Beta (65): a blacklist line as e621 reads it. It hides a post when all its plain terms match, none of its `-`
 /// terms do, and one of its `~` terms does (when it has any).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -632,6 +637,7 @@ fn e621(c: &Config, post: &Value) -> Option<Slide> {
     let kind = c.accepts(&url, post.get("rating").and_then(Value::as_str), &tags, Some(score))?;
     Some(Slide {
         explicit: post.get("rating").and_then(Value::as_str).is_some_and(|r| r.starts_with('e')),
+        safe: post.get("rating").and_then(Value::as_str).is_some_and(safe_rating),
         site_id: "E621".into(),
         preview_file_url: post.get("preview").and_then(|p| str_of(p, "url")).unwrap_or(&url).to_string(),
         sample_file_url: post.get("sample").and_then(|p| str_of(p, "url")).map(String::from),
@@ -669,6 +675,8 @@ fn danbooru(c: &Config, post: &Value) -> Option<Slide> {
     let id = post.get("id")?.clone();
     Some(Slide {
         explicit: post.get("rating").and_then(Value::as_str).is_some_and(|r| r.starts_with('e')),
+        // Danbooru's "s" is sensitive, not safe.
+        safe: post.get("rating").and_then(Value::as_str) == Some("g"),
         site_id: "DANB".into(),
         viewable_website_post_url: format!("{base}/posts/{}", id_text(&id)),
         preview_file_url: preview,
@@ -699,6 +707,7 @@ fn moebooru(c: &Config, site: Site, post: &Value) -> Option<Slide> {
     let seconds = created.and_then(|v| v.get("s")).or(created).map(id_text).unwrap_or_default();
     Some(Slide {
         explicit: post.get("rating").and_then(Value::as_str).is_some_and(|r| r.starts_with('e')),
+        safe: post.get("rating").and_then(Value::as_str).is_some_and(safe_rating),
         site_id: site.id().into(),
         viewable_website_post_url: format!("{}/post/show/{}", site.url(), id_text(&id)),
         preview_file_url: str_of(post, "preview_url").unwrap_or(&file).into(),
@@ -727,6 +736,8 @@ fn philomena(c: &Config, site: Site, post: &Value) -> Option<Slide> {
     let id = post.get("id")?.clone();
     Some(Slide {
         explicit: rating == "e",
+        // The dark tags go with any rating.
+        safe: has("safe") && !["semi-grimdark", "grimdark", "grotesque"].iter().any(|t| has(t)),
         site_id: site.id().into(),
         viewable_website_post_url: format!("{}/images/{}", site.url(), id_text(&id)),
         preview_file_url: str_of(reps, "thumb").unwrap_or(&full).into(),
@@ -806,6 +817,7 @@ fn dapi_post(c: &Config, site: Site, field: &dyn Fn(&str) -> String) -> Option<S
     let view = format!("{}/index.php?page=post&s=view&id={id}", site.url());
     Some(Slide {
         explicit: field("rating").starts_with('e'),
+        safe: safe_rating(&field("rating")),
         site_id: site.id().into(),
         preview_file_url: if site == Site::Safebooru || preview.is_empty() { fix(&file) } else { fix(&preview) },
         viewable_website_post_url: view,
@@ -976,11 +988,14 @@ mod tests {
 
     #[test]
     fn danbooru_general_counts_as_safe() {
-        let body = r#"[{"id":5,"rating":"g","file_url":"/data/a.png","preview_file_url":"/p.jpg","tag_string":"a b","tag_string_artist":"x","md5":"m","score":3,"image_width":1,"image_height":2,"created_at":"2024-01-01T00:00:00.000-05:00"}]"#;
+        let body = r#"[{"id":5,"rating":"g","file_url":"/data/a.png","preview_file_url":"/p.jpg","tag_string":"a b","tag_string_artist":"x","md5":"m","score":3,"image_width":1,"image_height":2,"created_at":"2024-01-01T00:00:00.000-05:00"},
+            {"id":6,"rating":"s","file_url":"/data/b.png","tag_string":"a","md5":"n"}]"#;
         let c = Config { safe: true, ..config() };
         let (slides, _) = parse(&c, Site::Danbooru, body).unwrap();
         assert_eq!(slides[0].file_url, "https://danbooru.donmai.us/data/a.png");
         assert_eq!(slides[0].tag_groups.as_ref().unwrap()["artist"][0], "x");
+        // Sensitive passes the filter but isn't safe to present (beta 126).
+        assert_eq!(slides.iter().map(|s| s.safe).collect::<Vec<_>>(), [true, false]);
     }
 
     #[test]
@@ -990,6 +1005,9 @@ mod tests {
         assert!(slides.is_empty());
         let (slides, _) = parse(&config(), Site::Derpibooru, body).unwrap();
         assert_eq!(slides[0].tags, "safe rainbow_dash");
+        assert!(slides[0].safe);
+        let dark = body.replace(r#""safe","#, r#""safe","grimdark","#);
+        assert!(!parse(&config(), Site::Derpibooru, &dark).unwrap().0[0].safe);
     }
 
     #[test]
@@ -1006,9 +1024,9 @@ mod tests {
     #[test]
     fn gelbooru_rating_is_filtered() {
         let post = |id: u32, rating: &str| format!("<post><id>{id}</id><file_url>https://i/{id}.jpg</file_url><tags>x</tags><rating>{rating}</rating></post>");
-        let body = format!("<posts>{}{}</posts>", post(1, "general"), post(2, "explicit"));
+        let body = format!("<posts>{}{}{}</posts>", post(1, "general"), post(2, "explicit"), post(3, "sensitive"));
         let (slides, _) = parse(&Config { safe: true, ..config() }, Site::Gelbooru, &body).unwrap();
-        assert_eq!(slides.iter().map(|s| s.id.to_string()).collect::<Vec<_>>(), ["\"1\""]);
+        assert_eq!(slides.iter().map(|s| (s.id.to_string(), s.safe)).collect::<Vec<_>>(), [("\"1\"".into(), true), ("\"3\"".into(), false)]);
     }
 
     #[test]

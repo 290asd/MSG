@@ -239,6 +239,7 @@ fn slide_of(cfg: &Config, base: &str, m: &Value) -> Option<Slide> {
     let seconds = imported.or_else(|| m["time_modified"].as_i64()).unwrap_or(0);
     Some(Slide {
         explicit: rating.as_deref().is_some_and(|r| r.starts_with('e')),
+        safe: rating.as_deref().is_some_and(super::sites::safe_rating),
         site_id: "HYDR".into(),
         id: json!(id),
         preview_file_url: format!("{base}/get_files/thumbnail?file_id={id}"),

@@ -380,6 +380,8 @@ pub struct App {
     pub fav_filter_box: String,
     /// Beta (122): running as the screensaver: since when, and where the pointer was (a move ends it).
     saver: Option<(Instant, Option<egui::Pos2>)>,
+    /// Beta (126): presenting, and whether the window was in fullscreen before.
+    presenting: Option<bool>,
     /// Beta (55, 56): what has been looked at in the slideshow, when it was last changed (it is written now and then),
     /// and the slide noted last.
     pub viewed: super::viewed::Viewed,
@@ -524,6 +526,7 @@ impl App {
             mode: Mode::Slideshow,
             fav_filter_box: String::new(),
             saver: None,
+            presenting: None,
             viewed: super::viewed::Viewed::load(),
             viewed_changed: None,
             noted: None,
@@ -674,7 +677,6 @@ impl App {
     /// nothing over them.
     fn start_saver(&mut self) {
         self.saver = Some((Instant::now(), None));
-        self.show_controls = false;
         if self.fav.items.is_empty() {
             self.open_reading();
         } else {
@@ -711,6 +713,35 @@ impl App {
         if pressed || moved {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+    }
+
+    /// Nothing over the picture, not even the pages when the list is empty: the screensaver and presenting.
+    fn bare(&self) -> bool {
+        self.saver.is_some() || self.presenting.is_some()
+    }
+
+    /// Beta (126): presenting: only what the sites rated safe, in fullscreen with nothing over it, and only the keys
+    /// that go through the slides. A search's later pages are sifted too, and what was left out stays out after.
+    fn present(&mut self, ctx: &egui::Context) {
+        let key = self.current_ref().map(Slide::key);
+        match self.presenting.take() {
+            Some(was_full) => ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(was_full)),
+            None if !self.list().iter().any(|s| s.safe) => {
+                self.notice("Nothing here is rated safe by its site, so presenting didn't start. Favorites saved before this version don't know their rating.");
+                return;
+            }
+            None => {
+                self.presenting = Some(ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+                (self.show_settings, self.show_pools, self.show_mosaic, self.playing) = (false, false, false, true);
+                if let Some(search) = self.search.as_mut().filter(|_| self.mode == Mode::Slideshow) {
+                    search.slides.retain(|s| s.safe);
+                }
+            }
+        }
+        self.rebuild_favorites();
+        let at = key.and_then(|k| self.list().iter().position(|s| s.key() == k)).unwrap_or(0);
+        self.set_idx(at);
     }
 
     // ---------- settings ----------
@@ -827,10 +858,13 @@ impl App {
         let offline = self.flag("offlineMode");
         // Beta (82): only the collection's posts, when one is chosen; (86) only the deleted ones, when asked.
         let only: Option<HashSet<String>> = self.fav_collection.as_ref().and_then(|name| self.collections().into_iter().find(|c| &c.0 == name)).map(|c| c.1.into_iter().collect());
-        let deleted_only = self.fav_deleted_only;
+        let (deleted_only, presenting) = (self.fav_deleted_only, self.presenting.is_some());
         let copies = &self.copies;
         self.fav.rebuild(&|s| {
-            (!offline || downloads::display_url(copies, &s.file_url) != s.file_url) && only.as_ref().is_none_or(|set| set.contains(&post_key(s))) && (!deleted_only || s.deleted)
+            (!offline || downloads::display_url(copies, &s.file_url) != s.file_url)
+                && only.as_ref().is_none_or(|set| set.contains(&post_key(s)))
+                && (!deleted_only || s.deleted)
+                && (!presenting || s.safe)
         });
     }
 
@@ -1337,6 +1371,10 @@ impl App {
                     if self.flag("betaSeen") && self.flag("hideSeen") {
                         batch.slides.retain(|s| !self.viewed.has_seen(&post_key(s)));
                     }
+                    // Beta (126).
+                    if self.presenting.is_some() {
+                        batch.slides.retain(|s| s.safe);
+                    }
                     // A search left while it was loading takes its answer all the same, for Esc. (The one on the screen
                     // comes first: Home can bring back a copy of one that is also waiting for Esc.)
                     let on_screen = self.search.as_ref().is_some_and(|s| s.generation == batch.generation);
@@ -1698,6 +1736,10 @@ impl App {
     }
 
     fn act(&mut self, ctx: &egui::Context, action: &str) {
+        // Beta (126): presenting, only these keys work (and the panic key).
+        if self.presenting.is_some() && !matches!(action, "present" | "previous" | "next" | "playPause" | "panic") {
+            return;
+        }
         match action {
             // On the mosaic Space and Enter start the slideshow.
             "playPause" if self.on_mosaic() => {
@@ -1763,6 +1805,7 @@ impl App {
             "copyLink" if !self.covered() => self.copy_link(ctx),
             "showInFolder" if !self.covered() => self.show_in_folder(),
             "panic" => self.panic(ctx),
+            "present" => self.present(ctx),
             "openHistory" => self.open_history(),
             "mute" => self.toggle_mute(),
             "fullscreen" => {
@@ -1791,6 +1834,9 @@ impl App {
             if hotkeys::beta_of(action).is_none_or(|beta| self.flag(beta)) {
                 self.act(ctx, action);
             }
+        }
+        if self.presenting.is_some() {
+            return;
         }
         // Fixed keys: Enter also plays and pauses, F11 is fullscreen, Esc and mouse back go back, 1–0 are the quick searches.
         for event in &events {
@@ -3006,8 +3052,7 @@ impl App {
         }
         let t = tok(ui.ctx());
         let url = self.copies_or(&slide.file_url);
-        // The screensaver shows only favorites, so it has no hearts.
-        let faved = self.fav.contains(&slide) && self.saver.is_none();
+        let faved = self.fav.contains(&slide) && !self.bare();
         if slide.media_type == MediaType::Video {
             self.on_screen = OnScreen::default();
             let place = self.video_view(ui, rect, &response);
@@ -3085,7 +3130,7 @@ impl App {
             self.draw_clipped(ui, new, &showing, elapsed);
         } else {
             self.draw_picture(ui, place, &showing, 1.0, elapsed);
-            if self.flag("betaNotes") {
+            if self.flag("betaNotes") && !self.bare() {
                 self.draw_notes(ui, &slide, place);
             }
         }
@@ -3750,7 +3795,7 @@ impl eframe::App for App {
             self.viewed_changed = None;
             self.viewed.save();
         }
-        if self.flag("gestures") {
+        if self.flag("gestures") && !self.bare() {
             self.swipe_back(&ctx);
         }
         self.snapshot(&ctx);
@@ -3783,7 +3828,10 @@ impl eframe::App for App {
             return;
         }
         // The pages have the rail, and a toolbar over them (settings over pools over the mosaic; Back returns there).
-        if self.covered() || self.current_ref().is_none() {
+        if self.bare() {
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.viewer(ui));
+        } else if self.covered() || self.current_ref().is_none() {
             egui::Panel::left("rail").exact_size(RAIL_SPACE).resizable(false).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| self.rail(ui));
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
                 if self.show_settings {
@@ -3816,7 +3864,7 @@ impl eframe::App for App {
         self.page_fade(&ctx);
         self.test_hook(&ctx);
         self.test_script(&ctx);
-        if self.saver.is_none() {
+        if !self.bare() {
             self.toasts(&ctx);
         }
     }
