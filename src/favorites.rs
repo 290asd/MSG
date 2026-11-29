@@ -337,6 +337,61 @@ pub fn import(engine: &Engine, tx: Sender<Msg>) {
     });
 }
 
+/// Beta (124): the favorites in numbers.
+pub struct Stats {
+    pub total: usize,
+    /// Posted this year: the favorites keep the day the post was made, not the day it was faved.
+    pub this_year: usize,
+    /// The commonest names of each kind, most first: (heading, [(name, how many)]).
+    pub top: Vec<(&'static str, Vec<(String, usize)>)>,
+    /// The last twelve months, oldest first: (month, how many posts of then).
+    pub months: Vec<(&'static str, usize)>,
+}
+
+pub fn stats(items: &[Slide], today: chrono::NaiveDate) -> Stats {
+    use chrono::Datelike;
+    const KINDS: [(&str, &str); 5] = [("Artists", "artist"), ("Characters", "character"), ("Species", "species"), ("Series", "copyright"), ("Tags", "general")];
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let mut counts: Vec<HashMap<&str, usize>> = vec![HashMap::new(); KINDS.len()];
+    let (mut months, mut this_year) = ([0usize; 12], 0);
+    let now = today.year() * 12 + today.month0() as i32;
+    for item in items {
+        match &item.tag_groups {
+            Some(groups) => {
+                for (n, (_, kind)) in KINDS.iter().enumerate() {
+                    for tag in groups.get(*kind).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                        if *kind != "artist" || is_artist(tag) {
+                            *counts[n].entry(tag).or_default() += 1;
+                        }
+                    }
+                }
+            }
+            // A site without categories: all of them are tags.
+            None => item.tags.split_whitespace().for_each(|tag| *counts[4].entry(tag).or_default() += 1),
+        }
+        if let Some(day) = chrono::DateTime::from_timestamp(item.timestamp(), 0).filter(|_| item.timestamp() > 0).map(|d| d.date_naive()) {
+            this_year += usize::from(day.year() == today.year());
+            let back = now - (day.year() * 12 + day.month0() as i32);
+            if (0..12).contains(&back) {
+                months[11 - back as usize] += 1;
+            }
+        }
+    }
+    let top = KINDS
+        .iter()
+        .zip(counts)
+        .map(|((title, _), count)| {
+            let mut names: Vec<(String, usize)> = count.into_iter().map(|(t, n)| (t.to_string(), n)).collect();
+            names.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            names.truncate(10);
+            (*title, names)
+        })
+        .filter(|(_, names)| !names.is_empty())
+        .collect();
+    let months = (0..12).map(|i| (MONTHS[(now - 11 + i).rem_euclid(12) as usize], months[i as usize])).collect();
+    Stats { total: items.len(), this_year, top, months }
+}
+
 /// Beta (28): favorites posted on this day in earlier years (three at most, picked at random, the newest first),
 /// or else one at random of those over a year old.
 pub fn throwback(items: &[Slide], today: chrono::NaiveDate) -> Vec<Slide> {
@@ -357,6 +412,23 @@ pub fn throwback(items: &[Slide], today: chrono::NaiveDate) -> Vec<Slide> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn favorites_in_numbers() {
+        let fav = |date: &str, artist: &str, tags: &str| Slide {
+            date: date.into(),
+            tags: tags.into(),
+            tag_groups: (!artist.is_empty()).then(|| serde_json::json!({"artist": [artist], "general": tags.split(' ').collect::<Vec<_>>()}).as_object().cloned()).flatten(),
+            ..Default::default()
+        };
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+        let items = [fav("2026-11-02T12:00:00Z", "a", "fox solo"), fav("2026-01-05T12:00:00Z", "a", "fox"), fav("2025-12-24T12:00:00Z", "b", "wolf"), fav("2020-01-01T12:00:00Z", "", "fox cat")];
+        let s = stats(&items, today);
+        assert_eq!((s.total, s.this_year), (4, 2));
+        assert_eq!(s.top[0], ("Artists", vec![("a".to_string(), 2), ("b".to_string(), 1)]));
+        assert_eq!(s.top[1], ("Tags", vec![("fox".to_string(), 3), ("cat".to_string(), 1), ("solo".to_string(), 1), ("wolf".to_string(), 1)]));
+        assert_eq!((s.months[0], s.months[1], s.months[11]), (("Dec", 1), ("Jan", 1), ("Nov", 1)));
+    }
 
     #[test]
     fn throwback_is_this_day_in_earlier_years() {

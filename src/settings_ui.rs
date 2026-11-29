@@ -39,6 +39,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Slideshow", "betaTempoKeys", "+ and − change the seconds a slide"),
     ("Slideshow", "betaFileActions", "Copy the post's link and show the file in its folder, from hotkeys or the side panel"),
     ("Sites & accounts", "betaE926", "e621 as e926: its safe-only twin, with the same accounts and favorites"),
+    ("Favorites", "betaStats", "Your favorites in numbers (Settings › Favorites): the months and the commonest artists, characters, species and tags"),
     ("Favorites", "betaPoolPages", "New pages in saved pools: +3 on the pool's cover, until it is opened"),
     ("Favorites", "betaCleanup", "Clean up favorites: Delete removes the favorite on the screen at once, Ctrl+Z puts it back"),
     ("Downloads & storage", "betaDownloadFaves", "A download becomes a favorite too"),
@@ -726,6 +727,52 @@ impl App {
                 }
             });
         });
+        if self.flag("betaStats") {
+            self.favorite_stats(ui);
+        }
+    }
+
+    /// Beta (124): the favorites in numbers: the last months, and the commonest names, each showing its favorites.
+    fn favorite_stats(&mut self, ui: &mut egui::Ui) {
+        let count = self.fav.items.len();
+        if self.stats.as_ref().is_none_or(|(n, _)| *n != count) {
+            self.stats = Some((count, std::sync::Arc::new(super::favorites::stats(&self.fav.items, chrono::Local::now().date_naive()))));
+        }
+        let Some((_, stats)) = self.stats.clone() else { return };
+        let t = tok(ui.ctx());
+        let mut show = None;
+        theme::group(ui, "Your favorites in numbers", |ui| {
+            theme::row(ui, format!("{} favorites, {} of them posted this year", stats.total, stats.this_year), |_| {});
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 96.0), egui::Sense::hover());
+            let (most, step) = (stats.months.iter().map(|m| m.1).max().unwrap_or(0).max(1), rect.width() / 12.0);
+            for (i, (month, n)) in stats.months.iter().enumerate() {
+                let x = rect.left() + i as f32 * step + step / 2.0;
+                let (floor, height) = (rect.top() + 72.0, 56.0 * *n as f32 / most as f32);
+                let bar = egui::Rect::from_min_max(egui::pos2(x - step * 0.3, floor - height), egui::pos2(x + step * 0.3, floor));
+                ui.painter().rect_filled(bar, 3.0, t.accent);
+                ui.painter().text(egui::pos2(x, floor + 4.0), egui::Align2::CENTER_TOP, *month, egui::FontId::proportional(11.0), t.muted);
+                if *n > 0 {
+                    ui.painter().text(egui::pos2(x, floor - height - 2.0), egui::Align2::CENTER_BOTTOM, n.to_string(), egui::FontId::proportional(11.0), t.text2);
+                }
+            }
+            for (title, names) in &stats.top {
+                ui.label(RichText::new(*title).font(theme::semibold(12.5)).color(t.text2));
+                ui.horizontal_wrapped(|ui| {
+                    for (name, n) in names {
+                        if theme::chip(ui, &format!("{}  {n}", name.replace('_', " ")), false).clicked() {
+                            show = Some(name.clone());
+                        }
+                    }
+                });
+                ui.add_space(theme::S2);
+            }
+        });
+        theme::note(ui, "By the day each post was made, as the favorites don't keep the day they were faved. A name shows those favorites.");
+        if let Some(tag) = show {
+            self.fav_filter_box = tag;
+            self.apply_favorite_filter();
+            self.open_favorites(true);
+        }
     }
 
     /// The searches behind keys 1–0, which the front page shows as cards (Search).

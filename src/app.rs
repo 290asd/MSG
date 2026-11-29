@@ -420,6 +420,8 @@ pub struct App {
     pub follow_find: String,
     /// Beta (85): the favorites removed at once, and where they were (in the list, in the view), for putting back.
     removed: Vec<(Slide, (usize, usize))>,
+    /// Beta (124): the favorites in numbers, made again when their count changes.
+    pub stats: Option<(usize, Arc<favorites::Stats>)>,
     /// Beta (43): the posts' notes, once asked (an empty list until they come, or when there are none).
     notes: HashMap<(String, String), Vec<session::Note>>,
     /// Beta (31): the saved pools' page counts on e621 now, asked once when the pools page is first opened.
@@ -534,6 +536,7 @@ impl App {
             follow_unknown: vec![],
             follow_find: String::new(),
             removed: vec![],
+            stats: None,
             notes: HashMap::new(),
             pool_counts: HashMap::new(),
             pool_counts_asked: false,
