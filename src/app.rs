@@ -947,7 +947,7 @@ impl App {
         if self.search.as_ref().is_some_and(|s| s.text == text) && self.search_current() {
             return;
         }
-        if sites.is_empty() {
+        if sites.is_empty() && !self.flag("algoHotFollows") {
             self.notice("Hottest needs e621, Danbooru, Konachan, Yande.re, Derpibooru or Tantabus ticked (Sites ▾).");
             return;
         }
@@ -983,6 +983,14 @@ impl App {
     /// Hottest as it starts now: from Hydrus first, except an earlier period (beta), which isn't kept there.
     fn hot_now(&self) -> Search {
         let (text, sites) = self.hot_search();
+        // Algorithms (25): only what is followed, on its sites that can search by age (not kept in Hydrus).
+        if self.flag("algoHotFollows") {
+            let follows: Vec<(String, Vec<Site>)> =
+                session::reading_list(&self.store).into_iter().map(|(tags, sites)| (tags, sites.into_iter().filter(|s| sites::hot_supported(*s)).collect())).collect();
+            let mut search = Search::many_with(self.generation, &follows, &self.store, &text);
+            search.text = text;
+            return search;
+        }
         let search = Search::new(self.generation, &text, sites, &self.store);
         if self.hot_back() > 0 { search } else { hydrus::front_page(&self.store, search, &text.replace(HOT_QUERY, "msg:hot:")) }
     }

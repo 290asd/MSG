@@ -290,8 +290,15 @@ impl Search {
     /// e621's one-word entries go together as `~a ~b …`, 40 words a search (e621's limit): 65 artists are two
     /// requests, not 65 at two a second, so the whole list comes at once.
     pub fn many(generation: u64, entries: &[(String, Vec<Site>)], store: &Store) -> Search {
-        const OR_MAX: usize = 40;
+        Search::many_with(generation, entries, store, "")
+    }
+
+    /// The followed searches, each with `extra` words after it (algorithms 25: Hottest's order and age), the e621
+    /// ones together as `~a ~b …` within e621's 40 words.
+    pub fn many_with(generation: u64, entries: &[(String, Vec<Site>)], store: &Store, extra: &str) -> Search {
+        let or_max = 40 - extra.split_whitespace().count().min(39);
         let one_word = |t: &str| !t.is_empty() && !t.contains(char::is_whitespace) && !t.starts_with(['-', '~']) && !t.contains([':', '*']);
+        let with = |query: String| if extra.is_empty() { query } else { format!("{query} {extra}") };
         let mut search = Search::new(generation, "", vec![], store);
         let mut words = vec![];
         for (tags, sites) in entries {
@@ -299,11 +306,11 @@ impl Search {
                 if *site == Site::E621 && one_word(tags) {
                     words.push(format!("~{tags}"));
                 } else {
-                    search.cursors.push(Cursor { query: Some(tags.clone()), ..Cursor::new(*site) });
+                    search.cursors.push(Cursor { query: Some(with(tags.clone())), ..Cursor::new(*site) });
                 }
             }
         }
-        search.cursors.extend(words.chunks(OR_MAX).map(|w| Cursor { query: Some(w.join(" ")), ..Cursor::new(Site::E621) }));
+        search.cursors.extend(words.chunks(or_max).map(|w| Cursor { query: Some(with(w.join(" "))), ..Cursor::new(Site::E621) }));
         search.basis = search.cursors.iter().map(|c| (c.query.clone(), c.site)).collect();
         search
     }
@@ -431,7 +438,8 @@ impl Search {
 
 /// The followed search a post came from: in `~a ~b …` the word among its tags.
 fn owner(query: &str, slide: &Slide) -> String {
-    let words: Vec<&str> = query.split_whitespace().collect();
+    // The order and age words after them (Hottest from follows) aren't searches of their own.
+    let words: Vec<&str> = query.split_whitespace().filter(|w| !w.contains(':')).collect();
     let any_of: Vec<&str> = words.iter().filter_map(|w| w.strip_prefix('~')).collect();
     if any_of.is_empty() || any_of.len() != words.len() {
         return query.to_string();
@@ -810,6 +818,10 @@ mod tests {
         let many: Vec<(String, Vec<Site>)> = (0..41).map(|n| (format!("t{n}"), vec![Site::E621])).chain([("x y".into(), vec![Site::E621])]).collect();
         let words: Vec<usize> = Search::many(1, &many, &store).cursors.iter().map(|c| c.query.as_deref().unwrap_or("").split(' ').count()).collect();
         assert_eq!(words, [2, 40, 1]);
+        // Hottest from follows (algorithms 25): the order and age after each, within e621's 40 words.
+        let hot: Vec<String> = Search::many_with(1, &many, &store, "order:score hot:week").cursors.iter().filter_map(|c| c.query.clone()).collect();
+        assert!(hot.iter().all(|q| q.ends_with(" order:score hot:week") && q.split(' ').count() <= 40), "{hot:?}");
+        assert_eq!(owner("~a ~b order:score hot:week", &post), "b");
         // Only a change in what it reads makes it another search.
         assert!(search.same_as(&Search::many(2, &reading_list(&store), &store)));
         // A paused one (beta) is listed but not read.
