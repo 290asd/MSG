@@ -242,7 +242,7 @@ fn csv<const N: usize>(header: [&str; N], rows: impl Iterator<Item = [String; N]
 // Every setting's default, in one place for the window, the Settings page and the background jobs.
 // A flag not listed here is off.
 const DEFAULT_ON: &[&str] = &[
-    "autoFitSlide", "autoUpdate", "e621TagCategories", "gestures", "hydrusFavorites", "includeGifs", "includeImages", "includeSafe",
+    "audioGuard", "autoFitSlide", "autoUpdate", "e621TagCategories", "gestures", "hydrusFavorites", "includeGifs", "includeImages", "includeSafe",
     "includeWebms", "mosaicFirst", "quickCards", "showDownloadButton", "showThumbs", "slideTick", "spinLogo",
     "storeHistory", "syncE621Favorites", "useLocalCopies", "videoAutoplay",
 ];

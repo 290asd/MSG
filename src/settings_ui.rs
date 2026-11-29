@@ -385,6 +385,7 @@ impl App {
             self.check(ui, "playVideosToEnd", "Play videos to the end before moving on");
             self.check(ui, "videoAutoplay", "Play videos automatically");
             self.check(ui, "videoAutoMute", "Start videos muted");
+            self.check(ui, "audioGuard", "When the sound output changes (headphones out, a device plugged in or out), turn all sound off and warn");
             self.check(ui, "videoHwdec", "Decode videos with the graphics card (lighter, but some videos show streaks and dots; applies to the next video)");
         });
     }

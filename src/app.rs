@@ -387,6 +387,11 @@ pub struct App {
     pub video_error: Option<String>,
     /// Makes the video player (again, after libmpv was fetched).
     make_player: Option<Box<dyn Fn() -> Result<Player, String>>>,
+    /// The sound devices last seen and when (guard_audio); the sound is off since they changed; the warning shown.
+    audio_devices: Option<String>,
+    audio_checked: Option<Instant>,
+    sound_cut: bool,
+    alert: Option<String>,
     /// The way the last move went (1 or -1): a picture that can't be loaded is passed over the same way.
     step: i64,
     /// Pictures passed over in a row (tick, SKIP_RUN).
@@ -473,6 +478,10 @@ impl App {
             first_cover: String::new(),
             video_error: None,
             make_player: None,
+            audio_devices: None,
+            audio_checked: None,
+            sound_cut: false,
+            alert: None,
             step: 1,
             skipped: 0,
             hook: std::env::var_os("MSG_SHOT").map(|p| (p.into(), Instant::now(), false)),
@@ -1297,7 +1306,32 @@ impl App {
         }
     }
 
+    /// The sound output changed (headphones out, a device plugged in or out): all of MSG's sound goes off before it
+    /// plays from the wrong place, and a warning stays until it is read (`audioGuard`, on unless turned off). The
+    /// sound comes back with the sound button. Asked four times a second, while frames are drawn (they are while
+    /// anything plays).
+    fn guard_audio(&mut self) {
+        if !self.flag("audioGuard") || self.audio_checked.is_some_and(|t| t.elapsed() < Duration::from_millis(250)) {
+            return;
+        }
+        self.audio_checked = Some(Instant::now());
+        let Some(devices) = self.video.as_ref().and_then(|p| p.audio_devices()) else { return };
+        let changed = self.audio_devices.as_ref().is_some_and(|before| *before != devices);
+        self.audio_devices = Some(devices);
+        if changed {
+            self.sound_cut = true;
+            self.set("videoMuted", json!(true));
+            if let Some(player) = &self.video {
+                player.set_volume(self.number("videoVolume"), true);
+            }
+            self.alert = Some("The sound output changed: a device was plugged in or out. MSG turned all its sound off, so nothing plays \
+                from the wrong place. Turn it back on with the sound button."
+                .into());
+        }
+    }
+
     fn tick(&mut self, ctx: &egui::Context) {
+        self.guard_audio();
         // A page over the slideshow: the video stops and the slide's clock starts over afterwards.
         let current = if self.covered() { None } else { self.current() };
         let wanted = current.as_ref().filter(|s| s.media_type == MediaType::Video).map(|s| self.copies_or(&s.file_url));
@@ -1313,7 +1347,7 @@ impl App {
         if self.shown_index != Some(here) {
             self.shown_index = Some(here);
             self.shown_at = None;
-            if self.flag("slideTick") {
+            if self.flag("slideTick") && !self.sound_cut {
                 crate::tick::play();
             }
         }
@@ -1953,6 +1987,9 @@ impl App {
                 player.set_volume(volume, muted);
                 self.set("videoVolume", json!(volume));
                 self.set("videoMuted", json!(muted));
+                if !muted {
+                    (self.sound_cut, self.alert) = (false, None);
+                }
             }
         }
     }
@@ -2720,6 +2757,19 @@ impl App {
     }
 
     fn toasts(&mut self, ctx: &egui::Context) {
+        // A warning (the sound output changed) stays at the top in the accent colour until it is read.
+        if let Some(text) = self.alert.clone() {
+            let t = tok(ctx);
+            egui::Area::new(egui::Id::new("alert")).anchor(egui::Align2::CENTER_TOP, [0.0, 72.0]).order(egui::Order::Foreground).show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).fill(t.accent).show(ui, |ui| {
+                    ui.set_max_width(560.0);
+                    ui.label(RichText::new(format!("⚠  {text}")).color(t.base).strong());
+                    if theme::button(ui, "OK").clicked() {
+                        self.alert = None;
+                    }
+                });
+            });
+        }
         self.notices.retain(|(_, at)| at.elapsed() < Duration::from_secs(9));
         if self.notices.is_empty() {
             return;

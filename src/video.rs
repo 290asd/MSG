@@ -258,6 +258,11 @@ impl Player {
         self.command(&["seek", &format!("{seconds:.2}"), "absolute"]);
     }
 
+    /// The sound devices mpv sees (JSON). It changes when headphones or a device are plugged in or out (App::guard_audio).
+    pub fn audio_devices(&self) -> Option<String> {
+        self.get("audio-device-list")
+    }
+
     /// 0.0–1.0, like the web version's saved videoVolume.
     pub fn set_volume(&self, volume: f64, muted: bool) {
         self.set("volume", &format!("{:.0}", volume.clamp(0.0, 1.0) * 100.0));
