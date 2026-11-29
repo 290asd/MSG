@@ -20,6 +20,7 @@ const TILE_RADIUS: u8 = 8;
 /// Settings › Beta: what is being tried out (CLAUDE.md, "Tiekartta ja beta"). Each one is off until turned on, and
 /// they are grouped like the settings, in the settings' order: (group, key, label).
 const BETA: &[(&str, &str, &str)] = &[
+    ("Appearance", "betaColors", "Your own accent colour, and OLED black for the dark look"),
     ("Appearance", "betaUiScale", "Interface size: the slider below, and Ctrl + / Ctrl − are kept for the next start"),
     ("Home", "betaFollowImport", "Follow many at once: paste a list of artists or tags (Home › Following)"),
     ("Home", "betaHotDays", "Hottest of earlier days, weeks …: ◀ and ▶ by the Hottest switch"),
@@ -813,6 +814,29 @@ impl App {
                     } else if slider.drag_stopped() || slider.changed() {
                         ctx.data_mut(|d| d.remove::<f32>(held));
                         ctx.set_zoom_factor(zoom);
+                    }
+                }
+            }
+            // Beta (118): taken into use at once.
+            "betaColors" => {
+                let ctx = ui.ctx().clone();
+                if changed {
+                    self.apply_theme(&ctx);
+                }
+                if on {
+                    let now = theme::hex_color(&self.text("accentColor")).unwrap_or(tok(&ctx).accent);
+                    let mut rgb = [now.r(), now.g(), now.b()];
+                    let (own, picked) = theme::row(ui, "Accent colour", |ui| {
+                        let own = theme::button(ui, "Theme's own").clicked();
+                        (own, egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed())
+                    });
+                    if own || picked {
+                        let hex = if own { String::new() } else { format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]) };
+                        self.set("accentColor", json!(hex));
+                        self.apply_theme(&ctx);
+                    }
+                    if self.check(ui, "oledBlack", "OLED black: the dark look all black") {
+                        self.apply_theme(&ctx);
                     }
                 }
             }

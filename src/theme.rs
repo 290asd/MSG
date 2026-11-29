@@ -2,7 +2,7 @@
 use eframe::egui::epaint::text::VariationCoords;
 use eframe::egui::style::{ScrollStyle, TextCursorStyle, WidgetVisuals};
 use eframe::egui::{self, Color32, CornerRadius, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Margin, RichText, Sense, Shadow, Stroke, TextStyle, Theme, Vec2, Visuals};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU8, Ordering};
 use std::sync::Arc;
 
 /// The spacing scale (4 px steps).
@@ -204,24 +204,61 @@ pub fn renamed(name: &str) -> Option<&'static str> {
     }
 }
 
-/// The chosen theme, an index in THEMES.
-static THEME: AtomicU8 = AtomicU8::new(0);
+/// The theme's colours as they are used, dark and light: set_theme makes them, and they are never freed, so `tok`
+/// can hand them out for good (a few hundred bytes each time the look changes).
+static IN_USE: AtomicPtr<(Tokens, Option<Tokens>)> = AtomicPtr::new(std::ptr::null_mut());
 
 pub fn tok(ctx: &egui::Context) -> &'static Tokens {
-    let (_, _, dark, light) = THEMES[THEME.load(Ordering::Relaxed) as usize];
+    // SAFETY: what IN_USE points to is never freed (set_theme).
+    let (dark, light) = match unsafe { IN_USE.load(Ordering::Acquire).as_ref() } {
+        Some((dark, light)) => (dark, light.as_ref()),
+        None => (&DARK, None),
+    };
     match light {
         Some(light) if ctx.theme() == Theme::Light => light,
         _ => dark,
     }
 }
 
-/// Takes the theme into use (unknown: MSG). Returns whether it has a light look.
-pub fn set_theme(ctx: &egui::Context, name: &str) -> bool {
+/// Beta (118): the look on top of the theme: another accent colour, and all black under the dark look.
+#[derive(Clone, Copy, Default)]
+pub struct Custom {
+    pub accent: Option<Color32>,
+    pub oled: bool,
+}
+
+fn customized(t: &Tokens, custom: Custom, dark: bool) -> Tokens {
+    let mut t = *t;
+    if let Some(a) = custom.accent {
+        t.accent = a;
+        t.press = Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), 60);
+    }
+    if custom.oled && dark {
+        t.base = Color32::BLACK;
+        t.surface = Color32::from_gray(0x0e);
+        t.raised = Color32::from_gray(0x18);
+        t.top = Color32::from_gray(0x2a);
+        t.glass = Color32::from_black_alpha(200);
+        t.ambient = Color32::BLACK;
+    }
+    t
+}
+
+/// "#3cb371" as a colour.
+pub fn hex_color(text: &str) -> Option<Color32> {
+    let hex = text.trim().trim_start_matches('#');
+    let part = |n: usize| hex.get(n..n + 2).and_then(|p| u8::from_str_radix(p, 16).ok());
+    (hex.len() == 6).then(|| Some(Color32::from_rgb(part(0)?, part(2)?, part(4)?))).flatten()
+}
+
+/// Takes the theme into use (unknown: MSG), with `custom` on top. Returns whether it has a light look.
+pub fn set_theme(ctx: &egui::Context, name: &str, custom: Custom) -> bool {
     let n = THEMES.iter().position(|th| th.0 == name).unwrap_or(0);
-    THEME.store(n as u8, Ordering::Relaxed);
     let (_, _, dark, light) = THEMES[n];
-    ctx.set_visuals_of(Theme::Dark, visuals(dark, true));
-    ctx.set_visuals_of(Theme::Light, light.map_or_else(|| visuals(dark, true), |l| visuals(l, false)));
+    let (dark, light) = (customized(dark, custom, true), light.map(|l| customized(l, custom, false)));
+    ctx.set_visuals_of(Theme::Dark, visuals(&dark, true));
+    ctx.set_visuals_of(Theme::Light, light.as_ref().map_or_else(|| visuals(&dark, true), |l| visuals(l, false)));
+    IN_USE.store(Box::into_raw(Box::new((dark, light))), Ordering::Release);
     light.is_some()
 }
 
@@ -354,7 +391,7 @@ pub fn paint_title_bar(window: isize, t: &Tokens, dark: bool) {
 /// The fonts and the styles of both themes. Once, at the start.
 pub fn install(ctx: &egui::Context) {
     ctx.set_fonts(fonts());
-    set_theme(ctx, "msg");
+    set_theme(ctx, "msg", Custom::default());
     ctx.all_styles_mut(|style| {
         style.text_styles = [
             (TextStyle::Small, FontId::proportional(11.0)),
@@ -661,4 +698,17 @@ pub fn row<R>(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>, add: impl F
 pub fn note(ui: &mut egui::Ui, text: &str) {
     ui.add_space(S1);
     ui.label(RichText::new(text).size(12.0).color(tok(ui.ctx()).muted));
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn own_colours_on_top_of_the_theme() {
+        assert_eq!(hex_color("#3cb371"), Some(Color32::from_rgb(0x3c, 0xb3, 0x71)));
+        assert_eq!((hex_color("3CB371"), hex_color(""), hex_color("#12345"), hex_color("#zz0000")), (Some(Color32::from_rgb(0x3c, 0xb3, 0x71)), None, None, None));
+        let custom = Custom { accent: hex_color("#3cb371"), oled: true };
+        let (dark, light) = (customized(&DARK, custom, true), customized(&LIGHT, custom, false));
+        assert_eq!((dark.accent, dark.base, light.base), (Color32::from_rgb(0x3c, 0xb3, 0x71), Color32::BLACK, LIGHT.base));
+    }
 }
