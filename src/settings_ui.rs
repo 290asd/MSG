@@ -80,11 +80,10 @@ impl App {
         theme::note(ui, "Every day MSG copies your favorites, follows and settings here and keeps the 7 newest, with favorites.csv and \
             following.csv for a spreadsheet or another program. API keys are left out. To restore a copy, close MSG and put it in \
             place of settings.json in %APPDATA%\\MSG.");
-        theme::note(ui, "A folder that a cloud service syncs (OneDrive, Google Drive, Dropbox, Proton Drive…) keeps the copies \
-            if this computer breaks. Keep in mind that commercial cloud services usually scan what you store (for malware and for \
-            content against their rules), may remove files or close an account they think breaks their terms, and hand data to \
-            the authorities when asked. End-to-end encrypted ones (for example Proton Drive, Tresorit, Filen or MEGA) can't read \
-            your files.");
+        theme::note(ui, "A folder that a cloud service syncs keeps the copies if this computer breaks. Keep in mind that commercial \
+            cloud services usually scan what you store (for malware and for content against their rules), may remove files or close \
+            an account they think breaks their terms, and hand data to the authorities when asked. End-to-end encrypted services \
+            can't read your files.");
     }
 
     fn gesture_row(&mut self, ui: &mut egui::Ui) {
