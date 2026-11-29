@@ -17,6 +17,14 @@ pub fn web_url(url: &str) -> Option<Url> {
     Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https"))
 }
 
+/// Beta (95): with `betaE926`, e621's pages and API as e926, its safe-only twin (same API, accounts and favorites).
+pub fn e926(store: &Store, mut url: Url) -> Url {
+    if url.host_str() == Some("e621.net") && store.flag("betaE926") {
+        let _ = url.set_host(Some("e926.net"));
+    }
+    url
+}
+
 pub fn referer_for(url: &Url) -> Option<&'static str> {
     let host = url.host_str()?;
     if host.ends_with("e621.net") {
@@ -133,13 +141,13 @@ pub async fn get(client: &Client, store: &Store, url: &str, timeout: Duration) -
     if store.flag("offlineMode") {
         return Err("offline".into());
     }
-    let url = web_url(url).ok_or("Not a web address")?;
+    let url = e926(store, web_url(url).ok_or("Not a web address")?);
     let mut request = client.get(url.clone()).timeout(timeout);
     if let Some(referer) = referer_for(&url) {
         request = request.header(header::REFERER, referer);
     }
     // e621's login as basic auth: reqwest drops the header on a redirect to another host, unlike a key in the address.
-    if url.host_str() == Some("e621.net") {
+    if matches!(url.host_str(), Some("e621.net" | "e926.net")) {
         if let (Some(login), Some(key)) = (store.string("e621Login"), store.string("e621ApiKey")) {
             request = request.basic_auth(login, Some(key));
         }

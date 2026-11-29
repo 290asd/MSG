@@ -1223,8 +1223,8 @@ impl App {
 
     fn open_source(&self) {
         if let Some(slide) = self.current() {
-            if super::net::web_url(&slide.viewable_website_post_url).is_some() {
-                let _ = open::that(&slide.viewable_website_post_url);
+            if let Some(url) = super::net::web_url(&slide.viewable_website_post_url) {
+                let _ = open::that(super::net::e926(&self.store, url).as_str());
             }
         }
     }
