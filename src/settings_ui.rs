@@ -176,10 +176,21 @@ impl App {
                 }
             }
         });
-        // The content in a readable width, centred in what is left.
+        // A new section fades in quickly (0.12 s), so its switches don't seem to jump from the last section's.
+        let (now, changed) = (ctx.input(|i| i.time), egui::Id::new("settings section shown"));
+        let (shown, since) = ctx.data(|d| d.get_temp::<(usize, f64)>(changed)).unwrap_or((self.tab as usize, 0.0));
+        let since = if shown == self.tab as usize { since } else { now };
+        ctx.data_mut(|d| d.insert_temp(changed, (self.tab as usize, since)));
+        let fade = if theme::fade() == 0.0 { 1.0 } else { ((now - since) / 0.12).clamp(0.0, 1.0) as f32 };
+        if fade < 1.0 {
+            ctx.request_repaint();
+        }
+        // The content in a readable width, centred in what is left. Each section is a scroll area of its own: its
+        // widgets (and their animations) and its place on the page are its own.
         let rest = egui::Rect::from_min_max(egui::pos2(list.right() + theme::S2, area.top()), area.max);
         ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
-            egui::ScrollArea::vertical().id_salt("settings").auto_shrink(false).show(ui, |ui| {
+            ui.multiply_opacity(fade);
+            egui::ScrollArea::vertical().id_salt(("settings", self.tab as usize)).auto_shrink(false).show(ui, |ui| {
                 let width = ui.available_width().min(680.0);
                 ui.vertical_centered(|ui| {
                     ui.set_max_width(width);
