@@ -924,7 +924,8 @@ impl App {
         self.reading_list = false;
         self.cur[Mode::Slideshow as usize] = 0;
         self.shown_at = None;
-        if self.flag("storeHistory") && !text.is_empty() && only.is_none() {
+        // Beta (116): a private session remembers no searches.
+        if self.flag("storeHistory") && !self.flag("betaPrivate") && !text.is_empty() && only.is_none() {
             let mut history: Vec<Value> = self.store.get("searchHistory").and_then(|v| v.as_array().cloned()).unwrap_or_default();
             history.retain(|h| h.as_str() != Some(text));
             history.push(json!(text));

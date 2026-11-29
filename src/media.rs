@@ -186,7 +186,8 @@ async fn get_cached(engine: &Engine, url: &str) -> Result<Vec<u8>, String> {
         return Ok(bytes);
     }
     let bytes = net::get_bytes(&engine.client, &engine.store, url).await?;
-    if disk_limit(&engine.store) > 0 {
+    // Beta (116): a private session keeps nothing on the disk.
+    if disk_limit(&engine.store) > 0 && !engine.store.flag("betaPrivate") {
         // Written under another name first, so a file cut short (the program closed) is never read as a picture.
         let part = path.with_extension("part");
         if tokio::fs::create_dir_all(disk_dir()).await.is_ok() && tokio::fs::write(&part, &bytes).await.is_ok() {

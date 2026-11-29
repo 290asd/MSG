@@ -26,6 +26,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Home", "betaHotDays", "Hottest of earlier days, weeks …: ◀ and ▶ by the Hottest switch"),
     ("Home", "betaFollowTools", "Following: find, sort A–Z, and pause a followed search (kept on the list, but not read)"),
     ("Home", "betaThrowback", "Throwback: the front page mosaic starts with favorites posted on this day in earlier years, or one old favorite"),
+    ("Search", "betaPrivate", "Private: no search history and nothing kept in the disk cache while this is on"),
     ("Search", "betaSimilar", "Similar posts in a post's links (e621)"),
     ("Filtering", "betaBlurExplicit", "Blur explicit posts in mosaics until the pointer is over them"),
     ("Filtering", "betaBlacklistLines", "Blacklist as on e621: a line hides a post when all of it matches, with -tag, ~tag, rating:, type: and score:"),
