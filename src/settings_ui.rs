@@ -42,6 +42,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Slideshow", "betaFileActions", "Copy the post's link and show the file in its folder, from hotkeys or the side panel"),
     ("Sites & accounts", "betaPhilomena", "Furbooru, Manebooru and Ponybooru among the sites (Philomena sites like Derpibooru)"),
     ("Sites & accounts", "betaE926", "e621 as e926: its safe-only twin, with the same accounts and favorites"),
+    ("Favorites", "betaCollections", "Collections: named lists of your favorites, from the side panel and the favorites' menu"),
     ("Favorites", "betaStats", "Your favorites in numbers (Settings › Favorites): the months and the commonest artists, characters, species and tags"),
     ("Favorites", "betaPoolPages", "New pages in saved pools: +3 on the pool's cover, until it is opened"),
     ("Favorites", "betaCleanup", "Clean up favorites: Delete removes the favorite on the screen at once, Ctrl+Z puts it back"),
@@ -731,8 +732,39 @@ impl App {
                 }
             });
         });
+        if self.flag("betaCollections") {
+            self.collections_group(ui);
+        }
         if self.flag("betaStats") {
             self.favorite_stats(ui);
+        }
+    }
+
+    /// Beta (82): the collections, a new one and taking one away (its posts stay favorites).
+    fn collections_group(&mut self, ui: &mut egui::Ui) {
+        let mut remove = None;
+        theme::group(ui, "Collections", |ui| {
+            for (name, posts) in self.collections() {
+                theme::row(ui, format!("{name}  ·  {} posts", posts.len()), |ui| {
+                    if theme::icon_button(ui, icon::CLOSE, "Remove the collection (its posts stay favorites)", false).clicked() {
+                        remove = Some(name.clone());
+                    }
+                });
+            }
+            let mut add = false;
+            theme::row(ui, "", |ui| {
+                add = theme::button(ui, "Add").clicked();
+                let edit = ui.add(egui::TextEdit::singleline(&mut self.collection_box).hint_text("New collection").desired_width(220.0));
+                add |= edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            });
+            if add {
+                let name = std::mem::take(&mut self.collection_box);
+                self.new_collection(&name);
+            }
+        });
+        theme::note(ui, "A collection is a list of your favorites; a post can be in many. Put the post on the screen in one from the side panel's Collections, and show one with the menu on the favorites' page.");
+        if let Some(name) = remove {
+            self.remove_collection(&name);
         }
     }
 

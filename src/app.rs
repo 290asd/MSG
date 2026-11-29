@@ -376,6 +376,9 @@ pub struct App {
     pub mode: Mode,
     pub fav: Favorites,
     pub fav_filter_box: String,
+    /// Beta (82): the collection the favorites are shown of, and the name being written for a new one.
+    pub fav_collection: Option<String>,
+    pub collection_box: String,
     /// Counts the times the favorites list was made anew: its mosaic then starts from the top.
     pub fav_view: u64,
     /// Beta (26): how many periods before the last one Hottest shows (0 = the last day, week …).
@@ -509,6 +512,8 @@ impl App {
             query: String::new(),
             mode: Mode::Slideshow,
             fav_filter_box: String::new(),
+            fav_collection: None,
+            collection_box: String::new(),
             fav_view: 0,
             hot_back: 0,
             cur: [0, 0],
@@ -753,8 +758,63 @@ impl App {
 
     pub fn rebuild_favorites(&mut self) {
         let offline = self.flag("offlineMode");
+        // Beta (82): only the collection's posts, when one is chosen.
+        let only: Option<HashSet<String>> = self.fav_collection.as_ref().and_then(|name| self.collections().into_iter().find(|c| &c.0 == name)).map(|c| c.1.into_iter().collect());
         let copies = &self.copies;
-        self.fav.rebuild(&|s| !offline || downloads::display_url(copies, &s.file_url) != s.file_url);
+        self.fav.rebuild(&|s| (!offline || downloads::display_url(copies, &s.file_url) != s.file_url) && only.as_ref().is_none_or(|set| set.contains(&post_key(s))));
+    }
+
+    /// Beta (82): the collections, named lists of favorites: (name, its posts as site/id).
+    pub fn collections(&self) -> Vec<(String, Vec<String>)> {
+        let list = self.store.get("collections").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        list.iter().filter_map(|c| Some((c["name"].as_str()?.to_string(), c["posts"].as_array()?.iter().filter_map(|p| p.as_str().map(String::from)).collect()))).collect()
+    }
+
+    fn save_collections(&self, list: Vec<(String, Vec<String>)>) {
+        self.set("collections", Value::Array(list.into_iter().map(|(name, posts)| json!({"name": name, "posts": posts})).collect()));
+    }
+
+    /// Beta (82): a new, empty collection (once by each name).
+    pub fn new_collection(&mut self, name: &str) {
+        let name = name.trim();
+        let mut list = self.collections();
+        if !name.is_empty() && !list.iter().any(|c| c.0 == name) {
+            list.push((name.to_string(), vec![]));
+            self.save_collections(list);
+        }
+    }
+
+    /// Beta (82): the collection gone (its posts stay favorites).
+    pub fn remove_collection(&mut self, name: &str) {
+        let mut list = self.collections();
+        list.retain(|c| c.0 != name);
+        self.save_collections(list);
+        if self.fav_collection.as_deref() == Some(name) {
+            self.fav_collection = None;
+            self.rebuild_favorites();
+        }
+    }
+
+    /// Beta (82): the post into the collection, or out of it. One put in becomes a favorite too.
+    pub fn toggle_in_collection(&mut self, name: &str, slide: &Slide) {
+        let key = post_key(slide);
+        let mut list = self.collections();
+        let Some(collection) = list.iter_mut().find(|c| c.0 == name) else { return };
+        let had = collection.1.contains(&key);
+        if had {
+            collection.1.retain(|k| *k != key);
+        } else {
+            collection.1.push(key);
+        }
+        self.save_collections(list);
+        if !had && !self.fav.contains(slide) {
+            self.toggle_favorite_of(slide.clone());
+        }
+        if self.mode == Mode::Favorites && self.fav_collection.as_deref() == Some(name) {
+            self.rebuild_favorites();
+            let i = self.idx();
+            self.set_idx(i);
+        }
     }
 
     // ---------- the list being shown ----------
@@ -1286,6 +1346,13 @@ impl App {
         self.fav.save(&self.store);
         favorites::sync_e621(&self.engine, &self.tx, &slide, faved);
         super::hydrus::sync(&self.engine, &self.tx, &slide, faved);
+        // Beta (82): no longer a favorite, in no collection either.
+        let key = post_key(&slide);
+        let mut list = self.collections();
+        if !faved && list.iter().any(|c| c.1.contains(&key)) {
+            list.iter_mut().for_each(|c| c.1.retain(|k| *k != key));
+            self.save_collections(list);
+        }
         if self.mode == Mode::Favorites {
             // The list shrank: stay at the same place.
             let i = self.idx();
@@ -2240,6 +2307,27 @@ impl App {
             }
         });
         theme::shine(ui, &shine.response);
+        // Beta (82): the favorites of one collection.
+        let collections = self.collections();
+        if self.flag("betaCollections") && !collections.is_empty() {
+            let label = self.fav_collection.clone().unwrap_or_else(|| "All favorites".into());
+            let mut chosen = None;
+            let shine = egui::ComboBox::from_id_salt("favcollection").selected_text(label).show_ui(ui, |ui| {
+                if ui.selectable_label(self.fav_collection.is_none(), "All favorites").clicked() {
+                    chosen = Some(None);
+                }
+                for (name, posts) in &collections {
+                    if ui.selectable_label(self.fav_collection.as_ref() == Some(name), format!("{name} ({})", posts.len())).clicked() {
+                        chosen = Some(Some(name.clone()));
+                    }
+                }
+            });
+            theme::shine(ui, &shine.response);
+            if let Some(collection) = chosen {
+                self.fav_collection = collection;
+                self.apply_favorite_filter();
+            }
+        }
         let sort = self.text("favoritesSort");
         let names = [("newest", "Newest"), ("random", "Random"), ("oldest", "Oldest")];
         let label = names.iter().find(|(v, _)| *v == sort).map_or("Newest", |(_, n)| *n);
@@ -2618,6 +2706,8 @@ impl App {
         let mut clicked: Option<String> = None;
         let links = self.post_links(slide);
         let mut link: Option<(String, bool)> = None;
+        let collections = if self.flag("betaCollections") { Some(self.collections()) } else { None };
+        let (mut toggled, mut added) = (None, false);
         egui::ScrollArea::vertical().id_salt("tags").auto_shrink(false).show(ui, |ui| {
             let t = tok(ui.ctx());
             for (glyph, label, target, search) in &links {
@@ -2627,6 +2717,21 @@ impl App {
                 }
             }
             if !links.is_empty() {
+                ui.add_space(theme::S2);
+            }
+            // Beta (82): the collections; those this post is in are lit, and a click puts it in or takes it out.
+            if let Some(collections) = &collections {
+                let key = post_key(slide);
+                ui.label(RichText::new("COLLECTIONS").font(theme::medium(10.5)).color(t.muted));
+                ui.horizontal_wrapped(|ui| {
+                    for (name, posts) in collections {
+                        if theme::chip(ui, name, posts.contains(&key)).clicked() {
+                            toggled = Some(name.clone());
+                        }
+                    }
+                    let edit = ui.add(egui::TextEdit::singleline(&mut self.collection_box).hint_text("New collection").desired_width(130.0));
+                    added = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.collection_box.trim().is_empty();
+                });
                 ui.add_space(theme::S2);
             }
             let groups = super::slide::tag_groups(slide);
@@ -2645,6 +2750,15 @@ impl App {
         });
         if let Some(tag) = clicked {
             self.toggle_tag_search(&tag);
+        }
+        if let Some(name) = toggled {
+            self.toggle_in_collection(&name, slide);
+        }
+        // A new collection, with this post in it.
+        if added {
+            let name = std::mem::take(&mut self.collection_box).trim().to_string();
+            self.new_collection(&name);
+            self.toggle_in_collection(&name, slide);
         }
         match link {
             Some((search, true)) if search == SIMILAR => session::similar(&self.engine, self.tx.clone(), slide.id.as_u64().unwrap_or_default()),
@@ -3304,6 +3418,18 @@ impl App {
             match action.split_once('=') {
                 Some(("shot", name)) => ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(name.to_string()))),
                 Some(("tab", name)) => self.open_tab(name),
+                // Beta (82): the slide on the screen into a collection (made if new), or the favorites of one.
+                Some(("collect", name)) => {
+                    if let Some(slide) = self.current() {
+                        self.new_collection(name);
+                        self.toggle_in_collection(name, &slide);
+                    }
+                }
+                Some(("collection", name)) => {
+                    self.fav_collection = Some(name.to_string());
+                    self.open_favorites(true);
+                    self.apply_favorite_filter();
+                }
                 // Home › Following: pause or read again (beta).
                 Some(("pause", tags)) => self.toggle_pause(tags),
                 // Hottest that many periods back (beta).
@@ -3422,6 +3548,11 @@ fn with_tag(query: &str, tag: &str) -> String {
 }
 
 /// The heart of a favorite, in the corner of its picture.
+/// Beta (82): how a collection keeps a post: its site and id.
+pub fn post_key(slide: &Slide) -> String {
+    format!("{}/{}", slide.site_id, super::slide::id_text(&slide.id))
+}
+
 fn fave_mark(ui: &egui::Ui, picture: egui::Rect) {
     let t = tok(ui.ctx());
     let box_ = egui::Rect::from_min_size(egui::pos2(picture.right() - 36.0, picture.top() + 10.0), Vec2::splat(26.0));
