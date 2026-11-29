@@ -48,6 +48,9 @@ fn gap(host: &str) -> Duration {
         Duration::from_millis(100)
     } else if host.ends_with("rule34.xxx") {
         Duration::from_secs(1)
+    } else if host == "wallhaven.cc" {
+        // 45 a minute (beta 100).
+        Duration::from_millis(1400)
     } else {
         Duration::from_millis(500)
     }

@@ -23,17 +23,23 @@ pub enum Site {
     Furbooru,
     Manebooru,
     Ponybooru,
+    // Beta (100): wallpapers.
+    Wallhaven,
 }
 
 impl Site {
-    pub const ALL: [Site; 15] = [
+    pub const ALL: [Site; 16] = [
         Site::Danbooru, Site::Derpibooru, Site::E621, Site::Furbooru, Site::Gelbooru, Site::Konachan, Site::Manebooru,
-        Site::Ponybooru, Site::Rule34, Site::Safebooru, Site::Tantabus, Site::Xbooru, Site::Yandere, Site::Hydrus, Site::Local,
+        Site::Ponybooru, Site::Rule34, Site::Safebooru, Site::Tantabus, Site::Wallhaven, Site::Xbooru, Site::Yandere, Site::Hydrus, Site::Local,
     ];
 
     /// The Settings › Beta switch a site comes with: without it the site isn't listed or searched.
     pub fn beta(self) -> Option<&'static str> {
-        matches!(self, Site::Furbooru | Site::Manebooru | Site::Ponybooru).then_some("betaPhilomena")
+        match self {
+            Site::Furbooru | Site::Manebooru | Site::Ponybooru => Some("betaPhilomena"),
+            Site::Wallhaven => Some("betaWallhaven"),
+            _ => None,
+        }
     }
 
     /// The id used in settings.json (sitesToSearch) and in saved favorites.
@@ -54,6 +60,7 @@ impl Site {
             Site::Furbooru => "FURB",
             Site::Manebooru => "MANE",
             Site::Ponybooru => "PONY",
+            Site::Wallhaven => "WALL",
         }
     }
 
@@ -78,6 +85,7 @@ impl Site {
             Site::Furbooru => "Furbooru",
             Site::Manebooru => "Manebooru",
             Site::Ponybooru => "Ponybooru",
+            Site::Wallhaven => "Wallhaven",
         }
     }
 
@@ -96,6 +104,7 @@ impl Site {
             Site::Furbooru => "https://furbooru.org",
             Site::Manebooru => "https://manebooru.art",
             Site::Ponybooru => "https://ponybooru.org",
+            Site::Wallhaven => "https://wallhaven.cc",
             // Hydrus's address is in the settings (hydrus::base).
             Site::Hydrus | Site::Local => "",
         }
@@ -104,6 +113,8 @@ impl Site {
     pub fn page_limit(self) -> usize {
         match self {
             Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => 50,
+            // Without an API key Wallhaven gives 24 a page, whatever is asked.
+            Site::Wallhaven => 24,
             _ => 100,
         }
     }
@@ -361,7 +372,7 @@ pub fn site_query(site: Site, text: &str) -> String {
         Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => PHILOMENA_TERMS,
         Site::Gelbooru | Site::Xbooru => GELBOORU_TERMS,
         Site::Rule34 | Site::Safebooru => RULE34_TERMS,
-        Site::Hydrus | Site::Local => &[],
+        Site::Hydrus | Site::Local | Site::Wallhaven => &[],
     };
     let mut query = hot_query(site, text.trim());
     for (pattern, replacement) in terms {
@@ -443,7 +454,8 @@ pub fn tag_suggestions_url(site: Site, word: &str) -> Option<String> {
         Site::Rule34 => format!("https://api.rule34.xxx/autocomplete.php?q={w}"),
         Site::Safebooru | Site::Xbooru => format!("{base}/autocomplete.php?q={w}"),
         Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => format!("{base}/api/v1/json/search/tags?q={w}*&per_page=10"),
-        Site::Hydrus | Site::Local => return None,
+        // Wallhaven has no tag list to ask.
+        Site::Hydrus | Site::Local | Site::Wallhaven => return None,
     })
 }
 
@@ -518,6 +530,8 @@ pub fn request_url(c: &Config, cursor: &Cursor, search: &str) -> Option<String> 
         }
         Site::Safebooru => format!("{base}/index.php?page=dapi&s=post&q=index&json=1&tags={query}&pid={}&limit={limit}", page - 1),
         Site::Xbooru => format!("{base}/index.php?page=dapi&s=post&q=index&tags={query}&pid={}&limit={limit}", page - 1),
+        // Safe and sketchy (nsfw needs an API key); the rating filter takes what isn't wanted.
+        Site::Wallhaven => format!("{base}/api/v1/search?q={query}&page={page}&purity=110&sorting=date_added&order=desc"),
         Site::Hydrus | Site::Local => return None,
     })
 }
@@ -542,8 +556,41 @@ fn parse_posts(c: &Config, site: Site, body: &str) -> Result<(Vec<Slide>, usize)
         Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => json_posts(body, Some("images")).map(|p| (p.iter().filter_map(|v| philomena(c, site, v)).collect(), p.len())),
         Site::Safebooru => safebooru(c, body),
         Site::Gelbooru | Site::Rule34 | Site::Xbooru => dapi(c, site, body),
+        Site::Wallhaven => json_posts(body, Some("data")).map(|p| (p.iter().filter_map(|v| wallhaven(c, v)).collect(), p.len())),
         Site::Hydrus | Site::Local => Ok((vec![], 0)),
     }
+}
+
+/// Beta (100): a wallpaper. Its purity is the rating (sfw, sketchy, nsfw); the search doesn't give the tags, so the
+/// category and purity stand in for them, and the favorites for the score.
+fn wallhaven(c: &Config, post: &Value) -> Option<Slide> {
+    let file = str_of(post, "path")?.to_string();
+    let purity = str_of(post, "purity").unwrap_or("nsfw");
+    let rating = match purity {
+        "sfw" => "s",
+        "sketchy" => "q",
+        _ => "e",
+    };
+    let tags = [str_of(post, "category").unwrap_or(""), purity].join(" ").trim().to_string();
+    let kind = c.accepts(&file, Some(rating), &tags, Some(num_of(post, "favorites")))?;
+    Some(Slide {
+        explicit: rating == "e",
+        safe: rating == "s",
+        site_id: Site::Wallhaven.id().into(),
+        viewable_website_post_url: str_of(post, "url").unwrap_or("").into(),
+        // "original" keeps the picture's shape (the others are cropped).
+        preview_file_url: post["thumbs"]["original"].as_str().unwrap_or(&file).into(),
+        width: num_of(post, "dimension_x"),
+        height: num_of(post, "dimension_y"),
+        date: iso_date(&format!("{} +0000", str_of(post, "created_at").unwrap_or(""))),
+        score: num_of(post, "favorites"),
+        media_type: kind,
+        tags,
+        file_url: file,
+        id: post.get("id")?.clone(),
+        sources: web_sources(str_of(post, "source")),
+        ..Default::default()
+    })
 }
 
 fn json_posts(body: &str, key: Option<&str>) -> Result<Vec<Value>, String> {
@@ -1027,6 +1074,18 @@ mod tests {
         let body = format!("<posts>{}{}{}</posts>", post(1, "general"), post(2, "explicit"), post(3, "sensitive"));
         let (slides, _) = parse(&Config { safe: true, ..config() }, Site::Gelbooru, &body).unwrap();
         assert_eq!(slides.iter().map(|s| (s.id.to_string(), s.safe)).collect::<Vec<_>>(), [("\"1\"".into(), true), ("\"3\"".into(), false)]);
+    }
+
+    #[test]
+    fn wallhaven_wallpapers() {
+        let body = r#"{"data":[{"id":"gwvld7","url":"https://wallhaven.cc/w/gwvld7","favorites":4,"purity":"sfw","category":"general","dimension_x":5279,"dimension_y":2823,
+            "created_at":"2026-11-29 16:30:26","path":"https://w.wallhaven.cc/full/gw/wallhaven-gwvld7.jpg","thumbs":{"original":"https://th.wallhaven.cc/orig/gw/gwvld7.jpg"}},
+            {"id":"x","purity":"sketchy","category":"anime","path":"https://w.wallhaven.cc/full/x.png"}],"meta":{"current_page":1}}"#;
+        let (slides, n) = parse(&config(), Site::Wallhaven, body).unwrap();
+        let s = &slides[0];
+        assert_eq!((n, s.width, s.score, s.tags.as_str(), s.safe), (2, 5279, 4, "general sfw", true));
+        assert_eq!((s.preview_file_url.as_str(), s.date.as_str()), ("https://th.wallhaven.cc/orig/gw/gwvld7.jpg", "2026-11-29T16:30:26.000Z"));
+        assert_eq!(parse(&Config { safe: true, ..config() }, Site::Wallhaven, body).unwrap().0.len(), 1);
     }
 
     #[test]
