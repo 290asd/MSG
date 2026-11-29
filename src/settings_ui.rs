@@ -23,6 +23,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Home", "betaFollowImport", "Follow many at once: paste a list of artists or tags (Home › Following)"),
     ("Search", "betaSimilar", "Similar posts in a post's links (e621)"),
     ("Slideshow", "betaShuffle", "Shuffle any list, from a hotkey or the side panel"),
+    ("Slideshow", "betaTempoKeys", "+ and − change the seconds a slide"),
 ];
 
 const TABS: [(Tab, char, &str); 11] = [

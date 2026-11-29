@@ -1203,6 +1203,17 @@ impl App {
         self.notice("Shuffled.");
     }
 
+    /// Beta (36): + and − step through the usual tempos, and the new one is shown for a moment.
+    fn change_tempo(&mut self, slower: bool) {
+        const STEPS: [f64; 19] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 20.0, 25.0, 30.0, 45.0, 60.0, 90.0, 120.0, 300.0, 600.0];
+        let now = self.number("secondsPerSlide");
+        let next = if slower { STEPS.iter().find(|s| **s > now) } else { STEPS.iter().rev().find(|s| **s < now) };
+        let secs = next.copied().unwrap_or(now);
+        self.set("secondsPerSlide", json!(secs));
+        self.notices.retain(|(t, _)| !t.ends_with(" s a slide"));
+        self.notice(format!("{secs} s a slide"));
+    }
+
     /// Right click: the slide's whole picture to the clipboard, fetched again (the shown one is on the GPU).
     pub fn copy_picture(&self, slide: &Slide) {
         if slide.media_type == MediaType::Video {
@@ -1331,8 +1342,9 @@ impl App {
                 self.go_back();
             }
             "openReadingList" => self.open_reading(),
-            // Beta: shuffling, also on the mosaic.
+            // Beta: shuffling (also on the mosaic) and the tempo.
             "shuffle" if !self.covered() || self.on_mosaic() => self.shuffle(),
+            "slower" | "faster" if !self.covered() => self.change_tempo(action == "slower"),
             // Esc: the screen before; with none left, out of fullscreen.
             "back"
                 if !self.go_back() && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) => {

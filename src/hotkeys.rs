@@ -15,7 +15,7 @@ pub struct Action {
     pub defaults: &'static [u32],
 }
 
-pub const ACTIONS: [Action; 17] = [
+pub const ACTIONS: [Action; 19] = [
     Action { id: "previous", label: "Previous", defaults: &[37, 65] },
     Action { id: "next", label: "Next", defaults: &[39, 68] },
     Action { id: "back10", label: "Back 10", defaults: &[87] },
@@ -34,17 +34,20 @@ pub const ACTIONS: [Action; 17] = [
     Action { id: "openReadingList", label: "Reading list", defaults: &[78] },
     // Beta (see beta_of).
     Action { id: "shuffle", label: "Shuffle the list", defaults: &[88] },
+    Action { id: "slower", label: "More seconds a slide", defaults: &[187] },
+    Action { id: "faster", label: "Fewer seconds a slide", defaults: &[189] },
 ];
 
 /// The Settings › Beta switch an action belongs to: without it the action isn't listed and its key does nothing.
 pub fn beta_of(id: &str) -> Option<&'static str> {
     match id {
         "shuffle" => Some("betaShuffle"),
+        "slower" | "faster" => Some("betaTempoKeys"),
         _ => None,
     }
 }
 
-const KEYS: [(Key, u32); 62] = [
+const KEYS: [(Key, u32); 65] = [
     (Key::A, 65), (Key::B, 66), (Key::C, 67), (Key::D, 68), (Key::E, 69), (Key::F, 70), (Key::G, 71), (Key::H, 72),
     (Key::I, 73), (Key::J, 74), (Key::K, 75), (Key::L, 76), (Key::M, 77), (Key::N, 78), (Key::O, 79), (Key::P, 80),
     (Key::Q, 81), (Key::R, 82), (Key::S, 83), (Key::T, 84), (Key::U, 85), (Key::V, 86), (Key::W, 87), (Key::X, 88),
@@ -57,6 +60,8 @@ const KEYS: [(Key, u32); 62] = [
     (Key::F1, 112), (Key::F2, 113), (Key::F3, 114), (Key::F4, 115), (Key::F5, 116), (Key::F6, 117),
     (Key::F7, 118), (Key::F8, 119), (Key::F9, 120), (Key::F10, 121), (Key::F11, 122), (Key::F12, 123),
     (Key::Delete, 46), (Key::Insert, 45),
+    // + on its own key or the number pad, and = (+ with Shift on some keyboards), as in the web version.
+    (Key::Plus, 187), (Key::Equals, 187), (Key::Minus, 189),
 ];
 
 pub fn code_of(key: Key, m: Modifiers) -> Option<u32> {
