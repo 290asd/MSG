@@ -295,6 +295,9 @@ pub const TRANSITIONS: [(&str, &str); 7] = [("fade", "Fade"), ("slide", "Slide")
 /// Beta (33): how a still moves while it is shown, and "mixed" that takes one for each picture.
 pub const KEN_BURNS: [(&str, &str); 4] = [("in", "Zoom in"), ("out", "Zoom out"), ("pan", "Pan"), ("mixed", "Mixed")];
 
+/// Beta (38): the ways a picture is fitted to the window.
+pub const FIT_MODES: [(&str, &str); 6] = [("fit", "Fit"), ("fill", "Fill"), ("width", "Width"), ("height", "Height"), ("own", "Own size"), ("smaller", "Not larger")];
+
 /// Beta (32): where and how the picture before and the new one are drawn `k` (0–1) into a change: (place, alpha,
 /// clip) each. `forward`: to the next one, so the new one comes from the right.
 fn transition(style: &str, k: f32, forward: bool, was: egui::Rect, now: egui::Rect, area: egui::Rect) -> [(egui::Rect, f32, egui::Rect); 2] {
@@ -1457,6 +1460,7 @@ impl App {
             "back10" => self.move_by(-10),
             "forward10" => self.move_by(10),
             "playPause" => self.playing = !self.playing,
+            "autoFit" if self.flag("betaFitModes") => self.next_fit_mode(),
             "autoFit" => {
                 let v = !self.flag("autoFitSlide");
                 self.set("autoFitSlide", json!(v));
@@ -2397,9 +2401,17 @@ impl App {
             if theme::icon_button(ui, icon::THUMBS, "Thumbnails of the next slides", thumbs).clicked() {
                 self.set("showThumbs", json!(!thumbs));
             }
-            let fit = self.flag("autoFitSlide");
-            if theme::icon_button(ui, icon::FIT, "Fit the picture to the window", fit).clicked() {
-                self.set("autoFitSlide", json!(!fit));
+            if self.flag("betaFitModes") {
+                let now = self.text("fitMode");
+                let name = FIT_MODES.iter().find(|m| m.0 == now).map_or(FIT_MODES[0].1, |m| m.1);
+                if theme::icon_button(ui, icon::FIT, &format!("Fit: {name} (click for the next)"), true).clicked() {
+                    self.next_fit_mode();
+                }
+            } else {
+                let fit = self.flag("autoFitSlide");
+                if theme::icon_button(ui, icon::FIT, "Fit the picture to the window", fit).clicked() {
+                    self.set("autoFitSlide", json!(!fit));
+                }
             }
         });
         if !self.progress.is_empty() {
@@ -2512,6 +2524,32 @@ impl App {
         }
     }
 
+    /// How many times its own size a picture of `size` is shown in `area`: by the fit mode (beta 38), else fitted or
+    /// at its own size.
+    fn picture_scale(&self, area: Vec2, size: Vec2) -> f32 {
+        let (wide, tall) = (area.x / size.x, area.y / size.y);
+        if !self.flag("betaFitModes") {
+            return if self.flag("autoFitSlide") { wide.min(tall) } else { 1.0 };
+        }
+        match self.text("fitMode").as_str() {
+            "fill" => wide.max(tall),
+            "width" => wide,
+            "height" => tall,
+            "own" => 1.0,
+            "smaller" => wide.min(tall).min(1.0),
+            _ => wide.min(tall),
+        }
+    }
+
+    /// Beta (38): the next way to fit the picture, and its name for a moment.
+    fn next_fit_mode(&mut self) {
+        let now = self.text("fitMode");
+        let n = FIT_MODES.iter().position(|m| m.0 == now).map_or(1, |n| (n + 1) % FIT_MODES.len());
+        self.set("fitMode", json!(FIT_MODES[n].0));
+        self.notices.retain(|(t, _)| !t.starts_with("Fit: "));
+        self.notice(format!("Fit: {}", FIT_MODES[n].1));
+    }
+
     /// A picture in `place` with `alpha`, cut to `clip` (a change of slide).
     fn draw_clipped(&mut self, ui: &mut egui::Ui, (place, alpha, clip): (egui::Rect, f32, egui::Rect), url: &str, elapsed: Duration) {
         let mut cut = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()));
@@ -2571,7 +2609,7 @@ impl App {
         match self.media.get(&url) {
             Some(State::Ready(picture)) => {
                 let size = Vec2::new(picture.size[0] as f32, picture.size[1] as f32);
-                let scale = if self.flag("autoFitSlide") { (rect.width() / size.x).min(rect.height() / size.y) } else { 1.0 };
+                let scale = self.picture_scale(rect.size(), size);
                 showing = url.clone();
                 place = self.zoom_place(ui, &response, rect, size * scale, scale);
                 // Beta (33): it moves slowly while it is shown, unless it is zoomed in by hand.
@@ -2735,7 +2773,6 @@ impl App {
     /// The slides around the current one, one window-height apart, while the strip moves.
     fn strip(&mut self, ui: &egui::Ui, rect: egui::Rect) {
         let page = rect.height() + ROLL_GAP;
-        let fit = self.flag("autoFitSlide");
         let idx = self.idx() as i64;
         let near: Vec<(i64, Slide)> = (-2..=2i64).filter_map(|o| Some((o, self.list().get(usize::try_from(idx + o).ok()?)?.clone()))).collect();
         for (o, slide) in near {
@@ -2750,7 +2787,7 @@ impl App {
             let url = if is_full { full } else { thumb };
             let Some(State::Ready(p)) = self.media.get(&url) else { continue };
             let (w, h) = (p.size[0] as f32, p.size[1] as f32);
-            let scale = if fit || !is_full { (at.width() / w).min(at.height() / h) } else { 1.0 };
+            let scale = if is_full { self.picture_scale(at.size(), Vec2::new(w, h)) } else { (at.width() / w).min(at.height() / h) };
             self.draw_picture(ui, egui::Rect::from_center_size(at.center(), Vec2::new(w * scale, h * scale)), &url, 1.0, Duration::ZERO);
         }
     }
