@@ -34,7 +34,8 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Slideshow", "betaLongImages", "Long pictures (comic strips, webtoons) fitted to the width and gone down while they are shown, for longer"),
     ("Slideshow", "betaNotes", "Notes and translations over the picture (e621, Danbooru): the pointer over a box shows its text"),
     ("Slideshow", "betaScreensaver", "A screensaver: MSG.scr shows your favorites while the computer rests"),
-    ("Slideshow", "betaPresent", "Presenting (F5): only posts their sites rated safe, in fullscreen with nothing over them; only ← → and Space work until F5 again"),
+    ("Slideshow", "betaSecondScreen", "Two screens: the mosaic in a window of its own on the other screen, following the slideshow (a click there shows that picture)"),
+    ("Slideshow", "betaPresent","Presenting (F5): only posts their sites rated safe, in fullscreen with nothing over them; only ← → and Space work until F5 again"),
     ("Slideshow", "betaFitModes", "Ways to fit the picture: fill, width, height, own size, not larger (F and the side panel's button go through them)"),
     ("Slideshow", "betaTransitions", "Transitions: how the next picture comes in (follows the Animations speed, Settings › Appearance)"),
     ("Slideshow", "betaKenBurns", "Slow movement on the pictures while they are shown"),
@@ -915,6 +916,8 @@ impl App {
             }
         };
         match key {
+            // Beta (130): turned on again, a closed window opens again (and goes to the other screen).
+            "betaSecondScreen" if changed => self.second = Default::default(),
             // Beta (117): the size now, as it was left or back to normal.
             "betaUiScale" => {
                 let ctx = ui.ctx().clone();
@@ -1548,6 +1551,50 @@ impl App {
         } else if let Some(n) = go {
             self.show_mosaic = false;
             self.playing = false;
+            self.set_idx(n);
+        }
+    }
+
+    /// Beta (130): the mosaic on the other screen, following the slideshow: the picture on the screen has a frame and
+    /// comes into view whenever it changes, and a click shows another one.
+    pub fn follow_mosaic(&mut self, ui: &mut egui::Ui) {
+        let rect = ui.available_rect_before_wrap();
+        let t = tok(ui.ctx());
+        let ratios: Vec<f32> = self.list().iter().map(|x| if x.width > 0 && x.height > 0 { x.height as f32 / x.width as f32 } else { self.ratios.get(&x.preview_file_url).copied().unwrap_or(1.0) }).collect();
+        if ratios.is_empty() {
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "No posts.", egui::FontId::proportional(16.0), t.text2);
+            return;
+        }
+        // No toolbar over this one: the columns start near the top, with room at the sides.
+        let (cells, total, column) = masonry(&ratios, rect.width() - 2.0 * theme::S3, self.number("readingThumbWidth") as f32);
+        let shift = Vec2::new(theme::S3, theme::S3 - TOP_INSET);
+        let big = column * ui.ctx().pixels_per_point() > 200.0;
+        let generation = if self.mode == Mode::Favorites { self.fav_view } else { self.search.as_ref().map_or(0, |s| s.generation) };
+        let now = (self.mode as usize, generation, self.idx());
+        let seek = self.second.followed != Some(now);
+        self.second.followed = Some(now);
+        let mut go = None;
+        egui::ScrollArea::vertical().id_salt(("second screen", now.0, now.1)).auto_shrink(false).show_viewport(ui, |ui, viewport| {
+            ui.set_height(total + shift.y);
+            let origin = ui.max_rect().min.to_vec2() + shift;
+            if let Some(cell) = cells.get(now.2).filter(|_| seek) {
+                ui.scroll_to_rect(cell.translate(origin), Some(egui::Align::Center));
+            }
+            for (n, cell) in cells.iter().enumerate().filter(|(_, c)| c.translate(shift).intersects(viewport)) {
+                let tile = cell.translate(origin);
+                let slide = &self.list()[n];
+                let video = slide.media_type == MediaType::Video;
+                let url = slide.sample_file_url.clone().filter(|u| big && !video && !u.is_empty()).unwrap_or_else(|| slide.preview_file_url.clone());
+                if self.tile(ui, tile, ui.id().with(("second", n)), &url).clicked() {
+                    go = Some(n);
+                }
+                if n == now.2 {
+                    ui.painter().rect_stroke(tile.expand(3.0), TILE_RADIUS + 3, egui::Stroke::new(4.0, t.accent), egui::StrokeKind::Outside);
+                }
+            }
+        });
+        if let Some(n) = go {
+            self.show_mosaic = false;
             self.set_idx(n);
         }
     }

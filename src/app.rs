@@ -291,6 +291,15 @@ impl Default for OnScreen {
     }
 }
 
+/// Beta (130): the mosaic's window on another screen: whether it was put there yet, whether it was closed (until the
+/// switch is turned on again), and the list and slide it showed last (a new one is brought into view).
+#[derive(Default)]
+pub struct SecondScreen {
+    pub placed: bool,
+    pub closed: bool,
+    pub followed: Option<(usize, u64, usize)>,
+}
+
 /// Beta (32): the ways a picture comes in (Settings › Beta). The user kept these two of the seven tried.
 pub const TRANSITIONS: [(&str, &str); 2] = [("fade", "Fade"), ("slide", "Slide")];
 
@@ -373,6 +382,8 @@ pub struct App {
     saver: Option<(Instant, Option<egui::Pos2>)>,
     /// Beta (126): presenting, and whether the window was in fullscreen before.
     presenting: Option<bool>,
+    /// Beta (130): the mosaic on another screen.
+    pub second: SecondScreen,
     /// Beta (55, 56): what has been looked at in the slideshow, when it was last changed (it is written now and then),
     /// and the slide noted last.
     pub viewed: super::viewed::Viewed,
@@ -522,6 +533,7 @@ impl App {
             fav_filter_box: String::new(),
             saver: None,
             presenting: None,
+            second: SecondScreen::default(),
             viewed: super::viewed::Viewed::load(),
             viewed_changed: None,
             noted: None,
@@ -708,6 +720,34 @@ impl App {
         if pressed || moved {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+    }
+
+    /// Beta (130): the mosaic in a window of its own that follows the slideshow, on another screen in fullscreen
+    /// when there is one. The slideshow's keys work in it too.
+    fn second_screen(&mut self, ctx: &egui::Context) {
+        const TITLE: &str = "MSG mosaic";
+        if !self.flag("betaSecondScreen") || self.saver.is_some() || self.second.closed {
+            return;
+        }
+        let builder = egui::ViewportBuilder::default().with_title(TITLE).with_inner_size([960.0, 720.0]).with_min_inner_size([320.0, 240.0]);
+        ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(TITLE), builder, |ui, _| {
+            let ctx = ui.ctx().clone();
+            if ctx.input(|i| i.viewport().close_requested()) {
+                self.second.closed = true;
+            }
+            // Once Windows has the window: onto another screen, in fullscreen there.
+            if !self.second.placed {
+                if let Some(window) = super::screens::find(TITLE) {
+                    self.second.placed = true;
+                    theme::paint_title_bar(window, tok(&ctx), ctx.theme() == egui::Theme::Dark);
+                    if super::screens::to_another(window, self.window) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+                    }
+                }
+            }
+            self.handle_keys(&ctx);
+            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(tok(&ctx).base)).show(ui, |ui| self.follow_mosaic(ui));
+        });
     }
 
     /// Nothing over the picture, not even the pages when the list is empty: the screensaver and presenting.
@@ -3881,6 +3921,7 @@ impl eframe::App for App {
         if !self.bare() {
             self.toasts(&ctx);
         }
+        self.second_screen(&ctx);
     }
 
     /// The pages only: the slideshow's strip (`roll.rs`) takes the touchpad as it comes.
