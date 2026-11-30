@@ -285,7 +285,7 @@ impl Search {
 
     /// Algorithms (24): the For you page's searches (on e621) and order, once they are worked out.
     pub fn take_for_you(&mut self, queries: Vec<String>, rank: Arc<Ranking>) {
-        self.cursors = queries.into_iter().map(|q| Cursor { query: Some(q), ..Cursor::new(Site::E621) }).collect();
+        self.cursors = queries.into_iter().map(|q| Cursor { query: Some(q), limit: FOR_YOU_PAGE, ..Cursor::new(Site::E621) }).collect();
         self.basis = self.cursors.iter().map(|c| (c.query.clone(), c.site)).collect();
         self.rank = Some(rank);
         self.loading = false;
@@ -578,7 +578,7 @@ async fn fetch_page(engine: &Engine, cfg: &Config, mut cursor: Cursor, text: &st
         parsed
     }) {
         Ok((mut slides, count)) => {
-            let limit = site.page_limit();
+            let limit = cursor.limit;
             cursor.page += 1;
             cursor.exhausted = match &cursor.pool {
                 Some(pool) => cursor.page * limit >= pool.post_ids.len(),
@@ -630,12 +630,16 @@ impl Ranking {
 
 /// About how many posts e621 has, for how rare a tag is there.
 const E621_POSTS: f64 = 5_000_000.0;
-/// The For you page's searches: so many tags in each (with order:score and date:3days, within e621's 40), two of them.
+/// The For you page's search: so many tags (with order:score and date:3days, within e621's 40)...
 const FOR_YOU_TAGS: usize = 38;
+/// ...and so many posts a page (e621's most), so the order has more than the most popular hundred to choose from.
+const FOR_YOU_PAGE: usize = 320;
 
-/// Algorithms (24): the For you page from the favorites' taste: each tag's weight is its taste times how rare it is on
-/// e621 (tags.json, for the 200 strongest; a tag e621 doesn't have is left out), and the heaviest ones ask e621 for
-/// the last three days' best (`~a ~b … order:score date:3days`). Answers with Msg::ForYou.
+/// Algorithms (24): the For you page from the favorites' taste. e621 tells how many posts the 200 strongest tags have
+/// (tags.json; a tag e621 doesn't have is left out), and the search asks for the last three days' best
+/// (`~a ~b … order:score date:3days`) of the tags the favorites have most often compared with e621 (taste per post).
+/// A tag that most posts have would turn it into e621's overall best (measured 30.11.2026: 95 of 100). The order
+/// weighs each tag by its taste times how rare it is on e621. Answers with Msg::ForYou.
 pub fn for_you(engine: &Engine, tx: Sender<Msg>, generation: u64, taste: Vec<(String, f32)>, skip: HashSet<(String, String)>, blacklist: HashSet<String>) {
     let engine = engine.clone();
     engine.rt.clone().spawn(async move {
@@ -651,16 +655,22 @@ pub fn for_you(engine: &Engine, tx: Sender<Msg>, generation: u64, taste: Vec<(St
                 }
             }
         }
-        let mut weights: Vec<(String, f32)> = strongest
-            .into_iter()
-            .filter_map(|(tag, taste)| counts.get(&tag).filter(|c| **c > 0.0).map(|c| (tag, taste * (E621_POSTS / c).ln().max(0.0) as f32)))
-            .collect();
-        weights.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let queries = weights.chunks(FOR_YOU_TAGS).take(2).map(|c| format!("{} order:score date:3days", c.iter().map(|(t, _)| format!("~{t}")).collect::<Vec<_>>().join(" "))).collect();
-        let ranking = Arc::new(Ranking { weights: weights.into_iter().collect(), skip });
-        let _ = tx.send(Msg::ForYou { generation, queries, ranking });
+        let (queries, weights) = for_you_plan(strongest, &counts);
+        let _ = tx.send(Msg::ForYou { generation, queries, ranking: Arc::new(Ranking { weights, skip }) });
         engine.wake();
     });
+}
+
+/// The For you search (none without tags) and the order's weights, from the tags' taste and their posts on e621.
+fn for_you_plan(strongest: Vec<(String, f32)>, counts: &HashMap<String, f64>) -> (Vec<String>, HashMap<String, f32>) {
+    // (tag, taste per post on e621, weight)
+    let mut tags: Vec<(String, f64, f32)> = strongest
+        .into_iter()
+        .filter_map(|(tag, taste)| counts.get(&tag).filter(|c| **c > 0.0).map(|c| (tag, taste as f64 / c, taste * (E621_POSTS / c).ln().max(0.0) as f32)))
+        .collect();
+    tags.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let queries = tags.chunks(FOR_YOU_TAGS).take(1).map(|c| format!("{} order:score date:3days", c.iter().map(|(t, ..)| format!("~{t}")).collect::<Vec<_>>().join(" "))).collect();
+    (queries, tags.into_iter().map(|(t, _, w)| (t, w)).collect())
 }
 
 /// Beta (43): a note on a post: where it is in the picture's own pixels (x, y, width, height) and what it says.
@@ -842,6 +852,24 @@ mod tests {
         let owners = posts.iter().map(|s| (s.key(), id_owner(s))).collect();
         let order: Vec<String> = spread(posts, &owners).iter().map(|s| s.id.as_str().unwrap_or("").to_string()).collect();
         assert_eq!(order, ["a1", "b1", "c1", "a2", "a3"]);
+    }
+
+    #[test]
+    fn for_you_searches_what_the_favorites_have_more_often_than_e621() {
+        // In most favorites but in most posts too, against in fewer favorites but rare; e621 doesn't know the third.
+        let taste = vec![("common".to_string(), 312.0), ("rare".to_string(), 84.0), ("nonesuch".to_string(), 50.0)];
+        let counts = HashMap::from([("common".to_string(), 2_090_810.0), ("rare".to_string(), 23_155.0)]);
+        let (queries, weights) = for_you_plan(taste, &counts);
+        assert_eq!(queries, ["~rare ~common order:score date:3days"]);
+        assert_eq!(weights.len(), 2);
+        // One search of FOR_YOU_TAGS tags at most, the rarest first; none without tags.
+        let taste: Vec<(String, f32)> = (0..50).map(|i| (format!("t{i}"), 1.0)).collect();
+        let counts: HashMap<String, f64> = (0..50).map(|i| (format!("t{i}"), 100.0 + i as f64)).collect();
+        let (queries, _) = for_you_plan(taste, &counts);
+        assert_eq!(queries.len(), 1);
+        assert!(queries[0].starts_with("~t0 ~t1 "));
+        assert_eq!(queries[0].split(' ').count(), FOR_YOU_TAGS + 2);
+        assert!(for_you_plan(vec![], &counts).0.is_empty());
     }
 
     fn id_owner(s: &Slide) -> String {

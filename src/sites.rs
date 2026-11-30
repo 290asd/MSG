@@ -315,6 +315,8 @@ pub struct Cursor {
     pub ids: Option<Vec<u64>>,
     /// What the filters hid from this site so far (Hidden).
     pub hidden: Hidden,
+    /// Posts a page: the site's own (Site::page_limit), or e621's most for For you, so its order has more to choose from.
+    pub limit: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -326,7 +328,7 @@ pub struct Pool {
 
 impl Cursor {
     pub fn new(site: Site) -> Cursor {
-        Cursor { site, page: 0, exhausted: false, pool: None, query: None, ids: None, hidden: [0; 3] }
+        Cursor { site, page: 0, exhausted: false, pool: None, query: None, ids: None, hidden: [0; 3], limit: site.page_limit() }
     }
 }
 
@@ -481,7 +483,7 @@ pub fn request_url(c: &Config, cursor: &Cursor, search: &str) -> Option<String> 
         search
     };
     let page = cursor.page + 1;
-    let limit = site.page_limit();
+    let limit = cursor.limit;
     let base = site.url();
     let query = enc(&site_query(site, search));
     Some(match site {
