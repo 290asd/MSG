@@ -557,7 +557,7 @@ impl App {
     fn tab_hotkeys(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.heading("Hotkeys");
         theme::group(ui, "Touchpad", |ui| self.gesture_row(ui));
-        theme::note(ui, "Click a key, then press the new one or a mouse button / the wheel (Delete clears, Esc cancels; the left button can't be bound). Fixed: Enter, F11, Esc, 1–0 (saved searches).");
+        theme::note(ui, "Click a key, then press the new one or a mouse button / the wheel (Delete clears, Esc cancels; the left button can't be bound). Fixed: Enter, Esc, 1–0 (saved searches).");
         // The key being recorded.
         if let Some((id, slot)) = self.recording.clone() {
             for event in ctx.input(|i| i.events.clone()) {
