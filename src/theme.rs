@@ -243,7 +243,7 @@ pub fn tok(ctx: &egui::Context) -> &'static Tokens {
     }
 }
 
-/// Beta (118): the theme with another accent colour.
+/// The theme with the user's own accent colour (`accentColor`).
 fn customized(t: &Tokens, accent: Option<Color32>) -> Tokens {
     let mut t = *t;
     if let Some(a) = accent {
@@ -260,7 +260,8 @@ pub fn hex_color(text: &str) -> Option<Color32> {
     (hex.len() == 6).then(|| Some(Color32::from_rgb(part(0)?, part(2)?, part(4)?))).flatten()
 }
 
-/// Takes the theme into use (unknown: MSG), with another `accent` (beta 118). Returns whether it has a light look.
+/// Takes the theme into use (unknown: MSG), with the user's own `accent` if one is chosen. Returns whether it has a
+/// light look.
 pub fn set_theme(ctx: &egui::Context, name: &str, accent: Option<Color32>) -> bool {
     let n = THEMES.iter().position(|th| th.0 == name).unwrap_or(0);
     let (_, _, dark, light) = THEMES[n];

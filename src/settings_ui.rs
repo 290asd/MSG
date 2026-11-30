@@ -20,8 +20,6 @@ const TILE_RADIUS: u8 = 8;
 /// Settings › Beta: what is being tried out (CLAUDE.md, "Tiekartta ja beta"). Each one is off until turned on, and
 /// they are grouped like the settings, in the settings' order: (group, key, label).
 const BETA: &[(&str, &str, &str)] = &[
-    ("Appearance", "betaColors", "Your own accent colour, on any theme"),
-    ("Appearance", "betaUiScale", "Interface size: the slider below, and Ctrl + / Ctrl − are kept for the next start"),
     ("Home", "betaFollowImport", "Follow many at once: paste a list of artists or tags (Home › Following)"),
     ("Home", "betaHotDays", "Hottest of earlier days, weeks …: ◀ and ▶ by the Hottest switch"),
     ("Home", "betaFollowTools", "Following: find, sort A–Z, and pause a followed search (kept on the list, but not read)"),
@@ -373,6 +371,28 @@ impl App {
                     self.set("appTheme", json!(choices[2 - n]));
                     self.apply_theme(ctx);
                 }
+            }
+            // Your own accent colour on any theme (accentColor; empty: the theme's own).
+            let now = theme::hex_color(&self.text("accentColor")).unwrap_or(tok(ctx).accent);
+            let mut rgb = [now.r(), now.g(), now.b()];
+            let (own, picked) = theme::row(ui, "Accent colour", |ui| {
+                let own = theme::button(ui, "Theme's own").clicked();
+                (own, egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed())
+            });
+            if own || picked {
+                let hex = if own { String::new() } else { format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]) };
+                self.set("accentColor", json!(hex));
+                self.apply_theme(ctx);
+            }
+            // The size of everything (uiScale), taken into use when let go: the window would change under the pointer.
+            let held = egui::Id::new("interface size held");
+            let mut zoom = ctx.data(|d| d.get_temp::<f32>(held)).unwrap_or(ctx.zoom_factor());
+            let slider = theme::row(ui, "Size of the interface (also Ctrl + and Ctrl −)", |ui| ui.add(egui::Slider::new(&mut zoom, 0.75..=2.0).fixed_decimals(2)));
+            if slider.dragged() {
+                ctx.data_mut(|d| d.insert_temp(held, zoom));
+            } else if slider.drag_stopped() || slider.changed() {
+                ctx.data_mut(|d| d.remove::<f32>(held));
+                ctx.set_zoom_factor(zoom);
             }
             let chosen = match self.text("animations").as_str() {
                 "off" => 0,
@@ -945,45 +965,6 @@ impl App {
                     self.set("puryfiPort", json!(number.round()));
                 }
                 theme::note(ui, "Needs PuryFi 0.8.6 or newer in your browser. MSG sends each picture it shows to PuryFi there and shows it as PuryFi gives it back: until then a picture waits, gifs stand still, and videos aren't shown.");
-            }
-            // Beta (117): the size now, as it was left or back to normal.
-            "betaUiScale" => {
-                let ctx = ui.ctx().clone();
-                if changed {
-                    ctx.set_zoom_factor(if on { self.number("uiScale") as f32 } else { 1.0 });
-                }
-                // Taken into use when let go: the window would change size under the pointer.
-                let held = egui::Id::new("interface size held");
-                let mut zoom = ctx.data(|d| d.get_temp::<f32>(held)).unwrap_or(ctx.zoom_factor());
-                if on {
-                    let slider = theme::row(ui, "Size of the interface", |ui| ui.add(egui::Slider::new(&mut zoom, 0.75..=2.0).fixed_decimals(2)));
-                    if slider.dragged() {
-                        ctx.data_mut(|d| d.insert_temp(held, zoom));
-                    } else if slider.drag_stopped() || slider.changed() {
-                        ctx.data_mut(|d| d.remove::<f32>(held));
-                        ctx.set_zoom_factor(zoom);
-                    }
-                }
-            }
-            // Beta (118): taken into use at once.
-            "betaColors" => {
-                let ctx = ui.ctx().clone();
-                if changed {
-                    self.apply_theme(&ctx);
-                }
-                if on {
-                    let now = theme::hex_color(&self.text("accentColor")).unwrap_or(tok(&ctx).accent);
-                    let mut rgb = [now.r(), now.g(), now.b()];
-                    let (own, picked) = theme::row(ui, "Accent colour", |ui| {
-                        let own = theme::button(ui, "Theme's own").clicked();
-                        (own, egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed())
-                    });
-                    if own || picked {
-                        let hex = if own { String::new() } else { format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]) };
-                        self.set("accentColor", json!(hex));
-                        self.apply_theme(&ctx);
-                    }
-                }
             }
             // Beta (32): Fade when nothing is chosen; (33) Mixed.
             "betaTransitions" if on => pick(self, ui, "Transition", "transition", &super::app::TRANSITIONS, 0),
