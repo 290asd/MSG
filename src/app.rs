@@ -322,6 +322,12 @@ fn transition(style: &str, k: f32, forward: bool, was: egui::Rect, now: egui::Re
     }
 }
 
+/// The slide's clock going again after a pause that began at `stopped`: it goes on from where it stood (from
+/// nothing, for a slide that came while paused).
+fn resumed(shown: Instant, stopped: Instant, now: Instant) -> Instant {
+    now - stopped.saturating_duration_since(shown)
+}
+
 /// Beta (33): a still `t` (0–1) of the way through its slow move: in, out or across, in a direction of its own
 /// (`seed`). Mixed, or none chosen: one of the three for each picture.
 fn ken_burns(place: egui::Rect, style: &str, t: f32, seed: u64) -> egui::Rect {
@@ -405,6 +411,8 @@ pub struct App {
 
     pub playing: bool,
     shown_at: Option<Instant>,
+    /// Since when the slideshow has been paused: the slide's clock stands meanwhile (slide_clock).
+    clock_stopped: Option<Instant>,
     shown_index: Option<(Mode, usize)>,
     /// e621 posts whose tag categories have been asked for (favorites::fetch_tag_groups).
     tags_asked: HashSet<String>,
@@ -546,6 +554,7 @@ impl App {
             media: MediaCache::new(),
             playing: false,
             shown_at: None,
+            clock_stopped: None,
             shown_index: None,
             tags_asked: HashSet::new(),
             hovered_post: None,
@@ -1976,8 +1985,24 @@ impl App {
         }
     }
 
+    /// How long the slide has been shown while the slideshow played. Its clock stands while the slideshow is
+    /// paused, so after a pause the time left, and the slow movement over it, go on from where they were.
+    fn slide_clock(&self) -> Option<Duration> {
+        Some(self.clock_stopped.unwrap_or_else(Instant::now).saturating_duration_since(self.shown_at?))
+    }
+
     fn tick(&mut self, ctx: &egui::Context) {
         self.guard_audio();
+        match (self.playing, self.clock_stopped) {
+            (false, None) => self.clock_stopped = Some(Instant::now()),
+            (true, Some(stopped)) => {
+                if let Some(shown) = self.shown_at.as_mut() {
+                    *shown = resumed(*shown, stopped, Instant::now());
+                }
+                self.clock_stopped = None;
+            }
+            _ => {}
+        }
         // A page over the slideshow: the video stops and the slide's clock starts over afterwards.
         let current = if self.covered() { None } else { self.current() };
         let wanted = current.as_ref().filter(|s| s.media_type == MediaType::Video).map(|s| self.copies_or(&s.file_url));
@@ -2042,12 +2067,12 @@ impl App {
         if !self.playing {
             return;
         }
-        let Some(at) = self.shown_at else { return };
+        let Some(clock) = self.slide_clock() else { return };
         // A video that is played to the end moves on when it has ended.
         if is_video && self.flag("playVideosToEnd") {
             if let Some(player) = &mut self.video {
                 // Right after a load mpv still answers for the previous file (or for none), so the first moment doesn't count.
-                if player.status().ended && at.elapsed() >= Duration::from_secs(1) {
+                if player.status().ended && clock >= Duration::from_secs(1) {
                     // Stopped, so a video that comes after itself (the only one in the list) starts over.
                     player.stop();
                     self.move_by(1);
@@ -2058,10 +2083,10 @@ impl App {
             }
         }
         let wait = Duration::from_secs_f64(self.slide_seconds(&slide, &url));
-        if at.elapsed() >= wait {
+        if clock >= wait {
             self.move_by(1);
         } else {
-            ctx.request_repaint_after(wait - at.elapsed());
+            ctx.request_repaint_after(wait - clock);
         }
     }
 
@@ -3120,21 +3145,25 @@ impl App {
                 let scale = if long { rect.width() / size.x } else { self.picture_scale(rect.size(), size) };
                 showing = url.clone();
                 place = self.zoom_place(ui, &response, rect, size * scale, scale);
-                let t = (elapsed.as_secs_f64() / self.slide_seconds(&slide, &url)).min(1.0) as f32;
+                // How far through its time the slide is, by its own clock (which stands while paused).
+                let t = (self.slide_clock().unwrap_or_default().as_secs_f64() / self.slide_seconds(&slide, &url)).min(1.0) as f32;
+                let moving = t < 1.0 && self.playing;
                 if long && self.zoom.z <= 1.0 {
                     // Beta (39): a long picture is gone down from the top while it is shown.
                     let below = (place.height() - rect.height()).max(0.0);
                     place = place.translate(Vec2::new(0.0, rect.top() - place.top() - below * t));
-                    if t < 1.0 {
+                    if moving {
                         ui.ctx().request_repaint();
                     }
                 } else if self.flag("betaKenBurns") && self.zoom.z <= 1.0 {
-                    // Beta (33): it moves slowly while it is shown, unless it is zoomed in by hand.
+                    // Beta (33): it moves slowly over the slide's time while the slideshow plays, unless it is
+                    // zoomed in by hand; paused, it eases back to the picture as it is.
                     use std::hash::{Hash, Hasher};
                     let mut seed = std::collections::hash_map::DefaultHasher::new();
                     slide.key().hash(&mut seed);
-                    place = ken_burns(place, &self.text("kenBurns"), t, seed.finish());
-                    if t < 1.0 {
+                    let on = ui.ctx().animate_bool_with_time(egui::Id::new("ken burns"), self.playing, theme::smooth() * 2.0);
+                    place = place.lerp_towards(&ken_burns(place, &self.text("kenBurns"), t, seed.finish()), on);
+                    if moving {
                         ui.ctx().request_repaint();
                     }
                 }
@@ -4091,6 +4120,15 @@ mod tests {
         }
         // Back to the one before, the new one comes from the left.
         assert!(transition("slide", 0.0, false, was, now, area)[1].0.right() <= area.left());
+    }
+
+    #[test]
+    fn the_slide_clock_stands_while_paused() {
+        let (shown, s) = (Instant::now(), Duration::from_secs);
+        // Paused 3 s into the slide, played again at 10 s: 3 s gone, as when it was paused.
+        assert_eq!(shown + s(10) - resumed(shown, shown + s(3), shown + s(10)), s(3));
+        // A slide that came while paused starts from nothing.
+        assert_eq!(resumed(shown + s(5), shown + s(3), shown + s(10)), shown + s(10));
     }
 
     #[test]
