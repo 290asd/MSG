@@ -390,6 +390,8 @@ pub struct App {
     presenting: Option<bool>,
     /// Beta (130): the mosaic on another screen.
     pub second: SecondScreen,
+    /// Beta (131): PuryFi's state as last seen.
+    puryfi_seen: super::puryfi::Status,
     /// Beta (55, 56): what has been looked at in the slideshow, when it was last changed (it is written now and then),
     /// and the slide noted last.
     pub viewed: super::viewed::Viewed,
@@ -521,6 +523,10 @@ impl App {
             let _ = super::net::PROXY.set(proxy);
         }
         let engine = Engine { rt: rt.handle().clone(), client: super::net::client(), store: store.clone(), wake: Arc::new(move || ctx.request_repaint()) };
+        // Beta (131): MSG listens for PuryFi from the start, so no picture is shown before it censors.
+        if store.flag("betaPuryfi") {
+            super::puryfi::start(store.number("puryfiPort") as u16, engine.wake.clone());
+        }
         let downloader = Downloader::new(engine.clone(), tx.clone());
         // A test run with a search goes straight to it.
         let onboarding = store.first_run && std::env::var_os("MSG_SEARCH").is_none();
@@ -542,6 +548,7 @@ impl App {
             saver: None,
             presenting: None,
             second: SecondScreen::default(),
+            puryfi_seen: super::puryfi::Status::Off,
             viewed: super::viewed::Viewed::load(),
             viewed_changed: None,
             noted: None,
@@ -757,6 +764,24 @@ impl App {
             self.handle_keys(&ctx);
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(tok(&ctx).base)).show(ui, |ui| self.follow_mosaic(ui));
         });
+    }
+
+    /// Beta (131): when PuryFi is back to censor, what failed meanwhile is tried again; while it isn't there, a
+    /// notice says why the pictures wait.
+    fn watch_puryfi(&mut self) {
+        use super::puryfi::Status;
+        let now = super::puryfi::status();
+        if !self.flag("betaPuryfi") || now == self.puryfi_seen {
+            return;
+        }
+        match &now {
+            Status::Ready(_) => self.media.forget_failed(),
+            Status::Waiting => self.notice(format!("Pictures wait for PuryFi: in its options › Plugins, register a WebSocket plugin at ws://localhost:{}.", self.number("puryfiPort"))),
+            Status::Asking(_) => self.notice("Pictures wait for PuryFi: let MSG process media in PuryFi's Plugins."),
+            Status::Failed(e) => self.notice(format!("MSG can't listen for PuryFi ({e}).")),
+            Status::Off => {}
+        }
+        self.puryfi_seen = now;
     }
 
     /// Nothing over the picture, not even the pages when the list is empty: the screensaver and presenting.
@@ -1933,6 +1958,8 @@ impl App {
     /// `preview`: a mosaic tile's video, played muted and looped. Its player address differs from the slide's
     /// (`PREVIEW`), so the slideshow loads the same video again with its own settings.
     fn sync_video(&mut self, wanted: Option<String>, preview: bool) {
+        // Beta (131): PuryFi censors pictures only, so no video plays while it censors.
+        let wanted = wanted.filter(|_| !self.flag("betaPuryfi"));
         let (mut autoplay, mut to_end, hardware) = (self.flag("videoAutoplay"), self.flag("playVideosToEnd"), self.flag("videoHwdec"));
         let (volume, mut muted) = (self.number("videoVolume"), self.flag("videoAutoMute") || self.flag("videoMuted"));
         if preview {
@@ -2145,8 +2172,8 @@ impl App {
             self.media.request(&self.engine, &full);
             self.media.request(&self.engine, &media::thumb(&preview));
         }
-        // The next videos come ahead of their turn; the one on the screen is mpv's.
-        let videos: Vec<String> = self.list().iter().skip(i + 1).take(3).filter(|s| s.media_type == MediaType::Video).map(|s| self.copies_or(&s.file_url)).collect();
+        // The next videos come ahead of their turn; the one on the screen is mpv's. (None while PuryFi censors.)
+        let videos: Vec<String> = self.list().iter().skip(i + 1).take(3).filter(|s| s.media_type == MediaType::Video && !self.flag("betaPuryfi")).map(|s| self.copies_or(&s.file_url)).collect();
         for url in videos.iter().filter(|url| super::net::web_url(url).is_some()) {
             self.media.request_video(&self.engine, url);
         }
@@ -3126,6 +3153,11 @@ impl App {
         let t = tok(ui.ctx());
         let url = self.copies_or(&slide.file_url);
         let faved = self.fav.contains(&slide) && !self.bare();
+        if slide.media_type == MediaType::Video && self.flag("betaPuryfi") {
+            self.on_screen = OnScreen::default();
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Videos aren't shown while PuryFi censors.", egui::FontId::proportional(16.0), t.text2);
+            return;
+        }
         if slide.media_type == MediaType::Video {
             self.on_screen = OnScreen::default();
             let place = self.video_view(ui, rect, &response);
@@ -3862,6 +3894,7 @@ impl eframe::App for App {
             self.recording = None;
         }
         self.media.poll(&ctx);
+        self.watch_puryfi();
         self.handle_messages();
         // The screensaver's keys only end it (beta 122).
         if self.saver.is_some() {

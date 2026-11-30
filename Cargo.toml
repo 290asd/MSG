@@ -33,6 +33,8 @@ roxmltree = "0.21.1"
 libloading = "0.9.0"
 # The window's handle, for the colour of Windows' title bar. Comes with eframe anyway.
 raw-window-handle = "0.6"
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+rmpv = "1.3.1"
 
 # build.rs: the exe's icon (img/msg_icon.ico). Needs rc.exe from the Windows SDK, which the C++ Build Tools bring.
 [build-dependencies]

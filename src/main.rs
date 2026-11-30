@@ -13,6 +13,7 @@ mod logo;
 mod media;
 mod net;
 mod session;
+mod puryfi;
 mod roll;
 mod screens;
 mod secret;

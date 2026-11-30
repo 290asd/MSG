@@ -200,12 +200,21 @@ async fn get_cached(engine: &Engine, url: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// The bytes of a picture: a site's (from the disk if kept) or a file's.
+/// The bytes of a picture: a site's (from the disk if kept) or a file's, censored when PuryFi censors (beta 131).
 pub async fn bytes(engine: &Engine, url: &str) -> Result<Vec<u8>, String> {
-    if net::web_url(url).is_some() {
+    let bytes = if net::web_url(url).is_some() {
         get_cached(engine, url).await
     } else {
         tokio::fs::read(url).await.map_err(|_| "file not found".to_string())
+    };
+    censored(engine, bytes).await
+}
+
+/// Beta (131): with PuryFi censoring, a picture is shown only as it comes back from PuryFi.
+async fn censored(engine: &Engine, bytes: Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
+    match bytes {
+        Ok(bytes) if engine.store.flag("betaPuryfi") => super::puryfi::censor(bytes).await,
+        other => other,
     }
 }
 
@@ -218,8 +227,10 @@ pub struct MediaCache {
     entries: HashMap<String, (State, u64)>,
     // The downloads under way, to be called off when nobody asks for them any more.
     loading: HashMap<String, tokio::task::AbortHandle>,
-    tx: Sender<(String, Result<Decoded, String>)>,
-    rx: Receiver<(String, Result<Decoded, String>)>,
+    tx: Sender<(String, u64, Result<Decoded, String>)>,
+    rx: Receiver<(String, u64, Result<Decoded, String>)>,
+    // Raised by `clear`: what was loading before it is not taken (beta 131: it wasn't censored).
+    generation: u64,
     tick: u64,
     // The tick at the last poll (the start of the last frame).
     frame: u64,
@@ -233,7 +244,21 @@ impl MediaCache {
         let (tx, rx) = channel();
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         let (limit, cpu) = (Arc::new(tokio::sync::Semaphore::new(AT_ONCE)), Arc::new(tokio::sync::Semaphore::new(cores)));
-        MediaCache { entries: HashMap::new(), loading: HashMap::new(), tx, rx, tick: 0, frame: 0, limit, cpu }
+        MediaCache { entries: HashMap::new(), loading: HashMap::new(), tx, rx, generation: 0, tick: 0, frame: 0, limit, cpu }
+    }
+
+    /// Everything is loaded again when next asked for (beta 131: PuryFi's censoring turned on or off).
+    pub fn clear(&mut self) {
+        for (_, task) in self.loading.drain() {
+            task.abort();
+        }
+        self.entries.clear();
+        self.generation += 1;
+    }
+
+    /// What couldn't be loaded is tried again when next asked for (beta 131: PuryFi is back).
+    pub fn forget_failed(&mut self) {
+        self.entries.retain(|_, (state, _)| !matches!(state, State::Failed(_)));
     }
 
     pub fn get(&mut self, url: &str) -> Option<&State> {
@@ -266,7 +291,7 @@ impl MediaCache {
         }
         self.entries.insert(url.to_string(), (State::Loading, self.tick));
         let key = url.to_string();
-        let (tx, engine, url, limit, cpu) = (self.tx.clone(), engine.clone(), url.to_string(), self.limit.clone(), self.cpu.clone());
+        let (tx, engine, url, limit, cpu, generation) = (self.tx.clone(), engine.clone(), url.to_string(), self.limit.clone(), self.cpu.clone(), self.generation);
         let task = engine.rt.clone().spawn(async move {
             let result = if video {
                 let _turn = limit.acquire().await;
@@ -281,6 +306,7 @@ impl MediaCache {
                 } else {
                     tokio::fs::read(url.strip_suffix(THUMB).unwrap_or(&url)).await.map_err(|_| "file not found".to_string())
                 };
+                let bytes = censored(&engine, bytes).await;
                 let _cpu = match early {
                     Some(permit) => Some(permit),
                     None => cpu.acquire().await.ok(),
@@ -291,7 +317,7 @@ impl MediaCache {
                     Err(e) => Err(e),
                 }
             };
-            let _ = tx.send((url, result));
+            let _ = tx.send((url, generation, result));
             engine.wake();
         });
         self.loading.insert(key, task.abort_handle());
@@ -306,7 +332,10 @@ impl MediaCache {
                 ctx.request_repaint();
                 break;
             }
-            let Ok((url, result)) = self.rx.try_recv() else { break };
+            let Ok((url, generation, result)) = self.rx.try_recv() else { break };
+            if generation != self.generation {
+                continue;
+            }
             self.loading.remove(&url);
             let state = match result {
                 Ok(Decoded::Video(file)) => State::File(file),

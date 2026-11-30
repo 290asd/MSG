@@ -29,7 +29,8 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Search", "betaSeen", "Seen posts and a history: what was looked at in the slideshow is dimmed in mosaics, and History in the side bar"),
     ("Search", "betaPrivate", "Private: no search history and nothing kept in the disk cache while this is on"),
     ("Search", "betaSimilar", "Similar posts in a post's links (e621)"),
-    ("Filtering", "betaBlurExplicit", "Blur explicit posts in mosaics until the pointer is over them"),
+    ("Filtering", "betaPuryfi", "Censored pictures: PuryFi, the browser extension, censors each picture before MSG shows it (each picture goes to PuryFi in your browser)"),
+    ("Filtering", "betaBlurExplicit","Blur explicit posts in mosaics until the pointer is over them"),
     ("Filtering", "betaBlacklistLines", "Blacklist as on e621: a line hides a post when all of it matches, with -tag, ~tag, rating:, type: and score:"),
     ("Slideshow", "betaLongImages", "Long pictures (comic strips, webtoons) fitted to the width and gone down while they are shown, for longer"),
     ("Slideshow", "betaNotes", "Notes and translations over the picture (e621, Danbooru): the pointer over a box shows its text"),
@@ -918,6 +919,33 @@ impl App {
         match key {
             // Beta (130): turned on again, a closed window opens again (and goes to the other screen).
             "betaSecondScreen" if changed => self.second = Default::default(),
+            // Beta (131): turned on, MSG listens for PuryFi and every picture is loaded again through it; turned
+            // off, they are loaded again as they are.
+            "betaPuryfi" => {
+                use super::puryfi::Status;
+                if changed {
+                    if on {
+                        super::puryfi::start(self.number("puryfiPort") as u16, self.engine.wake.clone());
+                    }
+                    self.media.clear();
+                }
+                if !on {
+                    return;
+                }
+                let port = self.number("puryfiPort");
+                let status = match super::puryfi::status() {
+                    Status::Off | Status::Waiting => format!("Waiting for PuryFi. In its options › Plugins › Register new plugin, choose WebSocket and give ws://localhost:{port}."),
+                    Status::Asking(v) => format!("PuryFi {v} is connected: let MSG process media in its Plugins."),
+                    Status::Ready(v) => format!("Censoring with PuryFi {v}."),
+                    Status::Failed(e) => format!("MSG can't listen for PuryFi ({e}): choose another port and start MSG again."),
+                };
+                ui.label(RichText::new(status).strong());
+                let mut number = port;
+                if theme::row(ui, "Port (takes effect when MSG is started again)", |ui| ui.add(egui::DragValue::new(&mut number).range(1024.0..=65535.0)).changed()) {
+                    self.set("puryfiPort", json!(number.round()));
+                }
+                theme::note(ui, "Needs PuryFi 0.8.6 or newer in your browser. MSG sends each picture it shows to PuryFi there and shows it as PuryFi gives it back: until then a picture waits, gifs stand still, and videos aren't shown.");
+            }
             // Beta (117): the size now, as it was left or back to normal.
             "betaUiScale" => {
                 let ctx = ui.ctx().clone();

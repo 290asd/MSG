@@ -310,6 +310,7 @@ fn number_default(key: &str) -> f64 {
         "diskCacheDays" => 30.0,
         "diskCacheMB" => 1024.0,
         "downloadLimitKB" => 2048.0,
+        "puryfiPort" => 8645.0,
         "readingThumbWidth" => 220.0,
         "secondsPerSlide" => 6.0,
         "thumbHeight" => 42.0,
