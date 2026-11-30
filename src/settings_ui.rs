@@ -22,7 +22,7 @@ const TILE_RADIUS: u8 = 8;
 const BETA: &[(&str, &str, &str)] = &[
     ("Appearance", "betaColors", "Your own accent colour, and OLED black for the dark look"),
     ("Appearance", "betaUiScale", "Interface size: the slider below, and Ctrl + / Ctrl − are kept for the next start"),
-    ("Home", "algoForYou", "Algorithms: a For you front page: the last three days on e621, ordered by your favorites' taste (what it is made of: Settings › Home)"),
+    ("Home", "algoForYou", "Algorithms: a For you front page: the last three days on e621 of what you follow and what your favorites' taste finds, in that taste's order (what it is made of: Settings › Home)"),
     ("Home", "algoHotRank", "Algorithms: Hottest in hot order, as on e621 (the score and the age together: five days younger weighs as much as ten times the score)"),
     ("Home", "algoHotFollows", "Algorithms: Hottest from what you follow only (Home › Following)"),
     ("Home", "betaFollowImport", "Follow many at once: paste a list of artists or tags (Home › Following)"),
@@ -499,7 +499,7 @@ impl App {
             });
         });
         let n = super::session::FOR_YOU_TAGS;
-        theme::note(ui, &format!("Each dot is one of the tags that weigh most in your favorites: further right, the more posts on e621 have it; higher, the more it weighs in your taste (artists most, then characters and species, and newer favorites more than old ones). The search takes the {n} that your favorites have most often compared with e621, on the shaded side of the dashed line, so a tag that most posts have stays out however much you like it. It asks for the last three days' best with them, and the page is ordered by all the tags here."));
+        theme::note(ui, &format!("Each dot is one of the tags that weigh most in your favorites: further right, the more posts on e621 have it; higher, the more it weighs in your taste (artists most, then characters and species, and newer favorites more than old ones). The search takes the {n} that your favorites have most often compared with e621, on the shaded side of the dashed line, so a tag that most posts have stays out however much you like it. It asks for the last three days' best with them, and for the last three days of what you follow (Following, below, on e621). The page is ordered by all the tags here, and a name you follow weighs as much as your heaviest tag."));
         if build {
             self.build_for_you_chart();
         }

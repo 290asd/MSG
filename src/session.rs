@@ -374,7 +374,8 @@ impl Search {
         let home_first = self.cursors.iter().any(|c| !c.exhausted && is_home(c));
         let (cursors, finished) = std::mem::take(&mut self.cursors).into_iter().partition(|c| !c.exhausted && (!home_first || is_home(c)));
         self.cursors = finished;
-        let (cfg, text, generation, engine) = (self.cfg.clone(), self.text.clone(), self.generation, engine.clone());
+        // For you (algorithms 24) orders its search and follows together: no early batch, or follows could come first.
+        let (cfg, text, generation, engine, early) = (self.cfg.clone(), self.text.clone(), self.generation, engine.clone(), self.rank.is_none());
         engine.rt.clone().spawn(async move {
             let tasks: Vec<_> = cursors
                 .into_iter()
@@ -403,7 +404,7 @@ impl Search {
                     part.warnings.extend(warning);
                 }
                 let last = n + 1 == total;
-                if last || (!sent_early && start.elapsed() >= EARLY && !part.slides.is_empty()) {
+                if last || (early && !sent_early && start.elapsed() >= EARLY && !part.slides.is_empty()) {
                     sent_early = true;
                     let next = Batch { generation, cursors: vec![], slides: vec![], warnings: vec![], owners: HashMap::new(), done: false };
                     let batch = Batch { done: last, ..std::mem::replace(&mut part, next) };
@@ -642,8 +643,9 @@ const FOR_YOU_PAGE: usize = 320;
 /// Algorithms (24): the For you page from the favorites' taste. e621 tells how many posts the strongest tags have
 /// (tags.json; a tag e621 doesn't have is left out), and the search asks for the last three days' best
 /// (`~a ~b … order:score date:3days`) of the tags the favorites have most often compared with e621 (taste per post).
-/// A tag that most posts have would turn it into e621's overall best (measured 30.11.2026: 95 of 100). The order
-/// weighs each tag by its taste times how rare it is on e621. Answers with Msg::ForYou.
+/// A tag that most posts have would turn it into e621's overall best (measured 30.11.2026: 95 of 100). What you follow
+/// on e621 comes too: the reading list's last three days. The order weighs each tag by its taste times how rare it is
+/// on e621, and a followed word as much as the heaviest tag. Answers with Msg::ForYou.
 pub fn for_you(engine: &Engine, tx: Sender<Msg>, generation: u64, taste: Vec<(String, f32)>, skip: HashSet<(String, String)>, blacklist: HashSet<String>) {
     let engine = engine.clone();
     engine.rt.clone().spawn(async move {
@@ -659,7 +661,11 @@ pub fn for_you(engine: &Engine, tx: Sender<Msg>, generation: u64, taste: Vec<(St
                 }
             }
         }
-        let (queries, weights, tags) = for_you_plan(strongest, &counts);
+        let (mut queries, mut weights, tags) = for_you_plan(strongest, &counts);
+        let follows: Vec<(String, Vec<Site>)> = reading_list(&engine.store).into_iter().filter(|(_, sites)| sites.contains(&Site::E621)).map(|(tags, _)| (tags, vec![Site::E621])).collect();
+        let heaviest = weights.values().fold(0.0f32, |a, w| a.max(*w));
+        weights.extend(follows.iter().filter(|(t, _)| !t.contains(char::is_whitespace)).map(|(t, _)| (t.clone(), heaviest)));
+        queries.extend(Search::many_with(0, &follows, &engine.store, "date:3days").cursors.into_iter().filter_map(|c| c.query));
         let _ = tx.send(Msg::ForYou { generation, queries, ranking: Arc::new(Ranking { weights, skip }), tags });
         engine.wake();
     });
