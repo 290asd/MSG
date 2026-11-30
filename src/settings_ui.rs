@@ -56,7 +56,8 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Downloads & storage", "betaDownloadFaves", "A download becomes a favorite too"),
     ("Downloads & storage", "betaNameTemplate", "Name downloads from a template, like {artist}/{id}.{ext}"),
     ("Downloads & storage", "betaXmp", "Tags inside downloaded JPEG and PNG files too, where Explorer and photo programs show them"),
-    ("Downloads & storage", "betaSpeedLimit","A speed limit for downloads: the Download button, Download all and the offline copies together"),
+    ("Downloads & storage", "betaSpeedLimit", "A speed limit for downloads: the Download button, Download all and the offline copies together"),
+    ("Hotkeys", "betaKeyCombos", "One key, several actions: the picture's own go first and moving to another picture last, so a key for Fave and Next faves the one on the screen"),
 ];
 
 const TABS: [(Tab, char, &str); 11] = [
@@ -604,10 +605,19 @@ impl App {
             }
         }
         let shown: Vec<_> = ACTIONS.iter().filter(|a| hotkeys::beta_of(a.id).is_none_or(|beta| self.flag(beta))).collect();
+        // Beta (112): what else a key does.
+        let combos = self.flag("betaKeyCombos");
+        if combos {
+            theme::note(ui, "A key can do several things: give it to each of them. The picture's own go first, moving to another picture last.");
+        }
         theme::group(ui, "", |ui| {
-            for action in shown {
+            for action in &shown {
                 theme::row(ui, action.label, |ui| {
                     let codes = self.hotkeys.map[action.id].clone();
+                    let with: Vec<&str> = shown.iter().filter(|o| combos && o.id != action.id && codes.iter().any(|c| self.hotkeys.map[o.id].contains(c))).map(|o| o.label).collect();
+                    if !with.is_empty() {
+                        ui.label(RichText::new(format!("with {}", with.join(", "))).small().weak());
+                    }
                     if ui.small_button("+").on_hover_text("Add a key").clicked() {
                         self.recording = Some((action.id.to_string(), codes.len()));
                     }

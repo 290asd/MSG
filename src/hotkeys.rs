@@ -46,6 +46,12 @@ pub const ACTIONS: [Action; 27] = [
     Action { id: "present", label: "Present: only safe posts, nothing over them, the other keys locked", defaults: &[116] },
 ];
 
+/// Beta (112): a key with several actions does the picture's own first and moves to another picture last, so a key
+/// for "fave" and "next" faves the one on the screen.
+pub fn moving_last(actions: &mut [&'static str]) {
+    actions.sort_by_key(|a| matches!(*a, "previous" | "next" | "back10" | "forward10"));
+}
+
 /// The Settings › Beta switch an action belongs to: without it the action isn't listed and its key does nothing.
 pub fn beta_of(id: &str) -> Option<&'static str> {
     match id {
@@ -185,6 +191,13 @@ mod tests {
         assert_eq!(label(SHIFT + 202), "Shift+Middle click");
         let wheel = Event::MouseWheel { unit: eframe::egui::MouseWheelUnit::Line, phase: eframe::egui::TouchPhase::Move, delta: eframe::egui::vec2(0.0, -1.0), modifiers: Modifiers::CTRL };
         assert_eq!(mouse_code_of(&wheel), Some(CTRL + 206));
+    }
+
+    #[test]
+    fn a_key_with_several_actions_moves_last() {
+        let mut actions = ["next", "favorite", "download"];
+        moving_last(&mut actions);
+        assert_eq!(actions, ["favorite", "download", "next"]);
     }
 
     #[test]

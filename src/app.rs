@@ -1825,7 +1825,11 @@ impl App {
         }
         let (events, wants_text) = (ctx.input(|i| i.events.clone()), ctx.egui_wants_keyboard_input());
         let mouse = !self.covered();
-        for action in self.hotkeys.pressed(&events, wants_text, mouse) {
+        let mut pressed = self.hotkeys.pressed(&events, wants_text, mouse);
+        if self.flag("betaKeyCombos") {
+            hotkeys::moving_last(&mut pressed);
+        }
+        for action in pressed {
             if hotkeys::beta_of(action).is_none_or(|beta| self.flag(beta)) {
                 self.act(ctx, action);
             }
