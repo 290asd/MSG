@@ -630,12 +630,15 @@ impl Ranking {
 
 /// About how many posts e621 has, for how rare a tag is there.
 const E621_POSTS: f64 = 5_000_000.0;
+/// The For you page's candidates: the strongest tags e621 is asked about, 100 a request. Measured 30.11.2026: from 200
+/// the search still had tags on most posts, and from 400 it found only a narrow part of the favorites.
+const FOR_YOU_CANDIDATES: usize = 300;
 /// The For you page's search: so many tags (with order:score and date:3days, within e621's 40)...
 const FOR_YOU_TAGS: usize = 38;
 /// ...and so many posts a page (e621's most), so the order has more than the most popular hundred to choose from.
 const FOR_YOU_PAGE: usize = 320;
 
-/// Algorithms (24): the For you page from the favorites' taste. e621 tells how many posts the 200 strongest tags have
+/// Algorithms (24): the For you page from the favorites' taste. e621 tells how many posts the strongest tags have
 /// (tags.json; a tag e621 doesn't have is left out), and the search asks for the last three days' best
 /// (`~a ~b … order:score date:3days`) of the tags the favorites have most often compared with e621 (taste per post).
 /// A tag that most posts have would turn it into e621's overall best (measured 30.11.2026: 95 of 100). The order
@@ -643,7 +646,7 @@ const FOR_YOU_PAGE: usize = 320;
 pub fn for_you(engine: &Engine, tx: Sender<Msg>, generation: u64, taste: Vec<(String, f32)>, skip: HashSet<(String, String)>, blacklist: HashSet<String>) {
     let engine = engine.clone();
     engine.rt.clone().spawn(async move {
-        let strongest: Vec<(String, f32)> = taste.into_iter().filter(|(t, _)| !blacklist.contains(t) && !t.contains(':')).take(200).collect();
+        let strongest: Vec<(String, f32)> = taste.into_iter().filter(|(t, _)| !blacklist.contains(t) && !t.contains(':')).take(FOR_YOU_CANDIDATES).collect();
         let mut counts: HashMap<String, f64> = HashMap::new();
         for chunk in strongest.chunks(100) {
             let list = urlencoding::encode(&chunk.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(",")).into_owned();
