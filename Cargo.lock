@@ -2234,7 +2234,7 @@ dependencies = [
 
 [[package]]
 name = "msg"
-version = "2.8.0-algo.2"
+version = "2.8.0-algo.3"
 dependencies = [
  "chrono",
  "eframe",
