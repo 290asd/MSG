@@ -22,7 +22,7 @@ const TILE_RADIUS: u8 = 8;
 const BETA: &[(&str, &str, &str)] = &[
     ("Appearance", "betaColors", "Your own accent colour, and OLED black for the dark look"),
     ("Appearance", "betaUiScale", "Interface size: the slider below, and Ctrl + / Ctrl − are kept for the next start"),
-    ("Home", "algoForYou", "Algorithms: a For you front page: the last three days on e621, ordered by your favorites' taste"),
+    ("Home", "algoForYou", "Algorithms: a For you front page: the last three days on e621, ordered by your favorites' taste (what it is made of: Settings › Home)"),
     ("Home", "algoHotRank", "Algorithms: Hottest in hot order, as on e621 (the score and the age together: five days younger weighs as much as ten times the score)"),
     ("Home", "algoHotFollows", "Algorithms: Hottest from what you follow only (Home › Following)"),
     ("Home", "betaFollowImport", "Follow many at once: paste a list of artists or tags (Home › Following)"),
@@ -403,7 +403,109 @@ impl App {
                 self.set("autoFollowArtists", json!(limit.round()));
             }
         });
+        if self.flag("algoForYou") {
+            self.for_you_chart(ui);
+        }
         self.following(ui);
+    }
+
+    /// Algorithms (24): what For you's search is made of, as it was last worked out: each tag of the favorites that
+    /// e621 knows, by its posts there and its taste, the search's tags filled, and the line they are cut at (taste per
+    /// post) with the search's side shaded. A search tag's chip searches for it.
+    fn for_you_chart(&mut self, ui: &mut egui::Ui) {
+        let t = tok(ui.ctx());
+        let (mut build, mut search) = (false, None);
+        theme::group(ui, "What For you is made of", |ui| {
+            let Some((tags, covered)) = &self.for_you_chart else {
+                theme::row(ui, "Not worked out since MSG started", |ui| build = theme::button(ui, "Work it out").clicked());
+                return;
+            };
+            let chosen = tags.len().min(super::session::FOR_YOU_TAGS);
+            let summary = format!("{} tags, {chosen} in the search; {}% of your favorites have one of those", tags.len(), covered * 100 / self.fav.items.len().max(1));
+            theme::row(ui, summary, |ui| build = theme::button(ui, "Again").on_hover_text("With your favorites as they are now").clicked());
+            if tags.is_empty() {
+                return;
+            }
+            let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 300.0), egui::Sense::hover());
+            let plot = egui::Rect::from_min_max(rect.min + Vec2::new(40.0, 18.0), rect.max - Vec2::new(12.0, 34.0));
+            // Both axes are logarithmic: (log posts, log taste) for each tag.
+            let logs: Vec<(f64, f64)> = tags.iter().map(|(_, taste, posts)| (posts.log10(), (*taste as f64).log10())).collect();
+            let span = |f: fn(&(f64, f64)) -> f64| logs.iter().map(f).fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+            let ((x0, x1), (y0, y1)) = (span(|l| l.0), span(|l| l.1));
+            let ((x0, x1), (y0, y1)) = ((x0 - 0.2, x1 + 0.2), (y0 - 0.08, y1 + 0.08));
+            let at = |x: f64, y: f64| egui::pos2(plot.left() + ((x - x0) / (x1 - x0)) as f32 * plot.width(), plot.bottom() - ((y - y0) / (y1 - y0)) as f32 * plot.height());
+            let painter = ui.painter_at(rect);
+            let (small, grid) = (egui::FontId::proportional(11.0), egui::Stroke::new(1.0, t.hairline));
+            for k in x0.ceil() as i32..=x1.floor() as i32 {
+                let x = at(k as f64, y0).x;
+                painter.line_segment([egui::pos2(x, plot.top()), egui::pos2(x, plot.bottom())], grid);
+                let label = ["1", "10", "100", "1k", "10k", "100k", "1M", "10M"].get(k.max(0) as usize).copied().unwrap_or("");
+                painter.text(egui::pos2(x, plot.bottom() + 4.0), egui::Align2::CENTER_TOP, label, small.clone(), t.muted);
+            }
+            for v in [5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0f64].into_iter().filter(|v| (y0..=y1).contains(&v.log10())) {
+                let y = at(x0, v.log10()).y;
+                painter.line_segment([egui::pos2(plot.left(), y), egui::pos2(plot.right(), y)], grid);
+                painter.text(egui::pos2(plot.left() - 6.0, y), egui::Align2::RIGHT_CENTER, v.to_string(), small.clone(), t.muted);
+            }
+            painter.text(rect.left_top(), egui::Align2::LEFT_TOP, "taste", small.clone(), t.text2);
+            painter.text(egui::pos2(plot.center().x, rect.bottom()), egui::Align2::CENTER_BOTTOM, "posts on e621", small.clone(), t.text2);
+            // The search's side of the cut, taste ≥ cut × posts: the plot's corners there and where the line crosses its edges.
+            let (lx, ly) = logs[chosen - 1];
+            let edge = |(x, y): (f64, f64)| y - x - (ly - lx);
+            let corners = [(x0, y0), (x0, y1), (x1, y1), (x1, y0)];
+            let (mut side, mut cut) = (vec![], vec![]);
+            for i in 0..4 {
+                let (a, b) = (corners[i], corners[(i + 1) % 4]);
+                if edge(a) >= 0.0 {
+                    side.push(at(a.0, a.1));
+                }
+                if (edge(a) >= 0.0) != (edge(b) >= 0.0) {
+                    let k = edge(a) / (edge(a) - edge(b));
+                    let p = at(a.0 + k * (b.0 - a.0), a.1 + k * (b.1 - a.1));
+                    side.push(p);
+                    cut.push(p);
+                }
+            }
+            painter.add(egui::Shape::convex_polygon(side, t.accent.gamma_multiply(0.12), egui::Stroke::NONE));
+            painter.extend(egui::Shape::dashed_line(&cut, egui::Stroke::new(1.5, t.text2), 5.0, 4.0));
+            let spots: Vec<egui::Pos2> = logs.iter().map(|(x, y)| at(*x, *y)).collect();
+            // The search's tags last, on top.
+            for (i, p) in spots.iter().enumerate().rev() {
+                if i < chosen {
+                    painter.circle_filled(*p, 3.5, t.accent);
+                } else {
+                    painter.circle_stroke(*p, 3.0, egui::Stroke::new(1.0, t.muted));
+                }
+            }
+            // Names for the search's first tag and the one that weighs most in your taste.
+            let most = (0..tags.len()).max_by(|a, b| tags[*a].1.total_cmp(&tags[*b].1)).unwrap_or(0);
+            for i in [0, most] {
+                let (offset, align) = if spots[i].x > plot.center().x { (Vec2::new(-6.0, -4.0), egui::Align2::RIGHT_BOTTOM) } else { (Vec2::new(6.0, -4.0), egui::Align2::LEFT_BOTTOM) };
+                painter.text(spots[i] + offset, align, tags[i].0.replace('_', " "), small.clone(), t.text2);
+            }
+            let near = response.hover_pos().and_then(|pointer| spots.iter().enumerate().map(|(i, p)| (i, p.distance(pointer))).filter(|(_, d)| *d < 8.0).min_by(|a, b| a.1.total_cmp(&b.1)));
+            if let Some((i, _)) = near {
+                painter.circle_stroke(spots[i], 5.5, egui::Stroke::new(1.5, t.text));
+                let (tag, taste, posts) = &tags[i];
+                let place = if i < chosen { format!("in the search ({} of {chosen})", i + 1) } else { "not in the search".into() };
+                response.on_hover_text_at_pointer(format!("{}\n{posts} posts on e621\ntaste {taste:.1}\n{place}", tag.replace('_', " ")));
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (tag, ..) in &tags[..chosen] {
+                    if theme::chip(ui, &tag.replace('_', " "), false).on_hover_text("Search for it").clicked() {
+                        search = Some(tag.clone());
+                    }
+                }
+            });
+        });
+        let n = super::session::FOR_YOU_TAGS;
+        theme::note(ui, &format!("Each dot is one of the tags that weigh most in your favorites: further right, the more posts on e621 have it; higher, the more it weighs in your taste (artists most, then characters and species, and newer favorites more than old ones). The search takes the {n} that your favorites have most often compared with e621, on the shaded side of the dashed line, so a tag that most posts have stays out however much you like it. It asks for the last three days' best with them, and the page is ordered by all the tags here."));
+        if build {
+            self.build_for_you_chart();
+        }
+        if let Some(tag) = search {
+            self.start_search(&tag);
+        }
     }
 
     fn tab_search(&mut self, ui: &mut egui::Ui) {

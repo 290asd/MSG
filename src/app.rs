@@ -424,6 +424,9 @@ pub struct App {
     removed: Vec<(Slide, (usize, usize))>,
     /// Beta (124): the favorites in numbers, made again when their count changes.
     pub stats: Option<(usize, Arc<favorites::Stats>)>,
+    /// Algorithms (24): what For you's search was last made of, for its chart in Settings › Home, and how many
+    /// favorites have one of the search's tags.
+    pub for_you_chart: Option<(session::ForYouTags, usize)>,
     /// Beta (43): the posts' notes, once asked (an empty list until they come, or when there are none).
     notes: HashMap<(String, String), Vec<session::Note>>,
     /// Beta (31): the saved pools' page counts on e621 now, asked once when the pools page is first opened.
@@ -539,6 +542,7 @@ impl App {
             follow_find: String::new(),
             removed: vec![],
             stats: None,
+            for_you_chart: None,
             notes: HashMap::new(),
             pool_counts: HashMap::new(),
             pool_counts_asked: false,
@@ -1057,6 +1061,16 @@ impl App {
         session::for_you(&self.engine, self.tx.clone(), self.generation, taste, skip, session::config(&self.store).blacklist);
     }
 
+    /// Algorithms (24): works out For you's search for its chart only (Settings › Home), without opening the page:
+    /// the answer comes for a generation no search has.
+    pub fn build_for_you_chart(&mut self) {
+        let taste = favorites::taste(&self.fav.items);
+        if taste.is_empty() {
+            return self.notice("For you is made from your favorites: fave some posts first.");
+        }
+        session::for_you(&self.engine, self.tx.clone(), u64::MAX, taste, HashSet::new(), session::config(&self.store).blacklist);
+    }
+
     /// The search as it would start now, with the settings as they are now (nothing is read yet).
     fn search_now(&self, search: &Search) -> Search {
         if self.reading_list {
@@ -1263,7 +1277,10 @@ impl App {
                 Msg::Notes { key, notes } => {
                     self.notes.insert(key, notes);
                 }
-                Msg::ForYou { generation, queries, ranking } => {
+                Msg::ForYou { generation, queries, ranking, tags } => {
+                    let searched: HashSet<&str> = tags.iter().take(session::FOR_YOU_TAGS).map(|t| t.0.as_str()).collect();
+                    let covered = self.fav.items.iter().filter(|s| s.tags.split_whitespace().any(|t| searched.contains(t))).count();
+                    self.for_you_chart = Some((tags, covered));
                     if let Some(search) = self.search.as_mut().filter(|s| s.generation == generation) {
                         search.take_for_you(queries, ranking);
                         search.load_more(&self.engine, self.tx.clone());

@@ -102,8 +102,9 @@ pub enum Msg {
     PoolCounts(HashMap<u64, usize>),
     /// A post's notes (beta 43).
     Notes { key: (String, String), notes: Vec<Note> },
-    /// The For you page's searches and ranking, for the search of `generation` (algorithms 24).
-    ForYou { generation: u64, queries: Vec<String>, ranking: Arc<Ranking> },
+    /// The For you page's searches and ranking, for the search of `generation` (algorithms 24), and what they were
+    /// made of, for its chart.
+    ForYou { generation: u64, queries: Vec<String>, ranking: Arc<Ranking>, tags: ForYouTags },
     /// A pasted list checked on e621: the names to follow (renamed ones by their new name), those e621 doesn't
     /// know, and why it couldn't be asked.
     Follow { names: Vec<String>, unknown: Vec<String>, error: Option<String> },
@@ -634,7 +635,7 @@ const E621_POSTS: f64 = 5_000_000.0;
 /// the search still had tags on most posts, and from 400 it found only a narrow part of the favorites.
 const FOR_YOU_CANDIDATES: usize = 300;
 /// The For you page's search: so many tags (with order:score and date:3days, within e621's 40)...
-const FOR_YOU_TAGS: usize = 38;
+pub const FOR_YOU_TAGS: usize = 38;
 /// ...and so many posts a page (e621's most), so the order has more than the most popular hundred to choose from.
 const FOR_YOU_PAGE: usize = 320;
 
@@ -658,22 +659,24 @@ pub fn for_you(engine: &Engine, tx: Sender<Msg>, generation: u64, taste: Vec<(St
                 }
             }
         }
-        let (queries, weights) = for_you_plan(strongest, &counts);
-        let _ = tx.send(Msg::ForYou { generation, queries, ranking: Arc::new(Ranking { weights, skip }) });
+        let (queries, weights, tags) = for_you_plan(strongest, &counts);
+        let _ = tx.send(Msg::ForYou { generation, queries, ranking: Arc::new(Ranking { weights, skip }), tags });
         engine.wake();
     });
 }
 
-/// The For you search (none without tags) and the order's weights, from the tags' taste and their posts on e621.
-fn for_you_plan(strongest: Vec<(String, f32)>, counts: &HashMap<String, f64>) -> (Vec<String>, HashMap<String, f32>) {
-    // (tag, taste per post on e621, weight)
-    let mut tags: Vec<(String, f64, f32)> = strongest
-        .into_iter()
-        .filter_map(|(tag, taste)| counts.get(&tag).filter(|c| **c > 0.0).map(|c| (tag, taste as f64 / c, taste * (E621_POSTS / c).ln().max(0.0) as f32)))
-        .collect();
-    tags.sort_by(|a, b| b.1.total_cmp(&a.1));
+/// Algorithms (24): what For you's search was made of: each tag e621 knows as (tag, taste, posts there), the most taste
+/// per post first, so the search's tags come first.
+pub type ForYouTags = Vec<(String, f32, f64)>;
+
+/// The For you search (none without tags), the order's weights, and the tags it was made of, from the tags' taste
+/// and their posts on e621.
+fn for_you_plan(strongest: Vec<(String, f32)>, counts: &HashMap<String, f64>) -> (Vec<String>, HashMap<String, f32>, ForYouTags) {
+    let mut tags: ForYouTags = strongest.into_iter().filter_map(|(tag, taste)| counts.get(&tag).filter(|c| **c > 0.0).map(|c| (tag, taste, *c))).collect();
+    tags.sort_by(|a, b| (b.1 as f64 / b.2).total_cmp(&(a.1 as f64 / a.2)));
     let queries = tags.chunks(FOR_YOU_TAGS).take(1).map(|c| format!("{} order:score date:3days", c.iter().map(|(t, ..)| format!("~{t}")).collect::<Vec<_>>().join(" "))).collect();
-    (queries, tags.into_iter().map(|(t, _, w)| (t, w)).collect())
+    let weights = tags.iter().map(|(t, taste, c)| (t.clone(), taste * (E621_POSTS / c).ln().max(0.0) as f32)).collect();
+    (queries, weights, tags)
 }
 
 /// Beta (43): a note on a post: where it is in the picture's own pixels (x, y, width, height) and what it says.
@@ -862,13 +865,14 @@ mod tests {
         // In most favorites but in most posts too, against in fewer favorites but rare; e621 doesn't know the third.
         let taste = vec![("common".to_string(), 312.0), ("rare".to_string(), 84.0), ("nonesuch".to_string(), 50.0)];
         let counts = HashMap::from([("common".to_string(), 2_090_810.0), ("rare".to_string(), 23_155.0)]);
-        let (queries, weights) = for_you_plan(taste, &counts);
+        let (queries, weights, tags) = for_you_plan(taste, &counts);
         assert_eq!(queries, ["~rare ~common order:score date:3days"]);
         assert_eq!(weights.len(), 2);
+        assert_eq!(tags.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["rare", "common"]);
         // One search of FOR_YOU_TAGS tags at most, the rarest first; none without tags.
         let taste: Vec<(String, f32)> = (0..50).map(|i| (format!("t{i}"), 1.0)).collect();
         let counts: HashMap<String, f64> = (0..50).map(|i| (format!("t{i}"), 100.0 + i as f64)).collect();
-        let (queries, _) = for_you_plan(taste, &counts);
+        let (queries, ..) = for_you_plan(taste, &counts);
         assert_eq!(queries.len(), 1);
         assert!(queries[0].starts_with("~t0 ~t1 "));
         assert_eq!(queries[0].split(' ').count(), FOR_YOU_TAGS + 2);
