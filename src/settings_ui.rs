@@ -55,7 +55,8 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Favorites", "betaCleanup", "Clean up favorites: Delete removes the favorite on the screen at once, Ctrl+Z puts it back"),
     ("Downloads & storage", "betaDownloadFaves", "A download becomes a favorite too"),
     ("Downloads & storage", "betaNameTemplate", "Name downloads from a template, like {artist}/{id}.{ext}"),
-    ("Downloads & storage", "betaSpeedLimit", "A speed limit for downloads: the Download button, Download all and the offline copies together"),
+    ("Downloads & storage", "betaXmp", "Tags inside downloaded JPEG and PNG files too, where Explorer and photo programs show them"),
+    ("Downloads & storage", "betaSpeedLimit","A speed limit for downloads: the Download button, Download all and the offline copies together"),
 ];
 
 const TABS: [(Tab, char, &str); 11] = [

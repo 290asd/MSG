@@ -66,6 +66,63 @@ fn write_tags(path: &Path, tags: &str) {
     let _ = std::fs::write(sidecar, lines.join("\r\n") + "\r\n");
 }
 
+/// The tags beside a downloaded file, and (beta 89) in it.
+fn keep_tags(store: &Store, path: &Path, tags: &str) {
+    write_tags(path, tags);
+    let words: Vec<&str> = tags.split_whitespace().collect();
+    if store.flag("betaXmp") && !words.is_empty() {
+        if let Some(with) = std::fs::read(path).ok().and_then(|bytes| with_xmp(&bytes, &xmp_packet(&words))) {
+            let part = PathBuf::from(format!("{}.xmp-part", path.to_string_lossy()));
+            if std::fs::write(&part, with).is_ok() {
+                let _ = std::fs::rename(&part, path);
+            }
+        }
+    }
+}
+
+/// Beta (89): the tags as XMP's dc:subject, which Explorer and photo programs show as the picture's tags.
+fn xmp_packet(tags: &[&str]) -> String {
+    let items: String = tags.iter().map(|t| format!("<rdf:li>{}</rdf:li>", t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"))).collect();
+    format!(
+        "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+         <rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:subject><rdf:Bag>{items}</rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>"
+    )
+}
+
+/// Beta (89): a JPEG or PNG with the packet in it: in JPEG an APP1 segment after the first APP0/APP1 ones, in PNG
+/// an iTXt chunk after IHDR. None for other files, one that has XMP already, or a packet too long for JPEG.
+fn with_xmp(bytes: &[u8], packet: &str) -> Option<Vec<u8>> {
+    const JPEG_XMP: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+    const PNG_XMP: &[u8] = b"XML:com.adobe.xmp";
+    let (at, insert) = if bytes.starts_with(&[0xFF, 0xD8]) {
+        let length = 2 + JPEG_XMP.len() + packet.len();
+        if bytes.windows(JPEG_XMP.len()).any(|w| w == JPEG_XMP) || length > 0xFFFF {
+            return None;
+        }
+        let mut at = 2;
+        while bytes.get(at) == Some(&0xFF) && matches!(bytes.get(at + 1), Some(0xE0 | 0xE1)) {
+            at += 2 + u16::from_be_bytes([*bytes.get(at + 2)?, *bytes.get(at + 3)?]) as usize;
+        }
+        (at, [&[0xFF, 0xE1], &(length as u16).to_be_bytes()[..], JPEG_XMP, packet.as_bytes()].concat())
+    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        if bytes.windows(PNG_XMP.len()).any(|w| w == PNG_XMP) {
+            return None;
+        }
+        // Keyword, then no compression, no language and no translated keyword.
+        let typed = [&b"iTXt"[..], PNG_XMP, b"\0\0\0\0\0", packet.as_bytes()].concat();
+        let ihdr_end = 8 + 12 + u32::from_be_bytes(bytes.get(8..12)?.try_into().ok()?) as usize;
+        (ihdr_end, [&((typed.len() - 4) as u32).to_be_bytes()[..], &typed, &crc32(&typed).to_be_bytes()].concat())
+    } else {
+        return None;
+    };
+    Some([bytes.get(..at)?, &insert, &bytes[at..]].concat())
+}
+
+/// PNG's CRC-32.
+fn crc32(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(!0u32, |crc, &b| (0..8).fold(crc ^ b as u32, |c, _| if c & 1 == 1 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 }))
+}
+
 pub fn tags_file(path: &Path) -> PathBuf {
     PathBuf::from(format!("{}.txt", path.to_string_lossy()))
 }
@@ -149,7 +206,7 @@ impl Downloader {
         self.engine.rt.spawn(async move {
             let text = match download_file(&engine, &url, &target).await {
                 Ok(_) => {
-                    write_tags(&target, &tags);
+                    keep_tags(&engine.store, &target, &tags);
                     format!("Saved {name}")
                 }
                 Err(_) => format!("Download failed: {name}"),
@@ -193,7 +250,7 @@ impl Downloader {
                                 Err(_) => 2,
                             };
                             if slot < 2 {
-                                write_tags(&path, tags);
+                                keep_tags(&engine.store, &path, tags);
                             }
                             counts[slot].fetch_add(1, Ordering::SeqCst);
                             let done: usize = counts.iter().map(|c| c.load(Ordering::SeqCst)).sum();
@@ -289,7 +346,7 @@ async fn download_all(engine: &Engine, tx: &Sender<Msg>, jobs: Vec<Job>, label: 
                     let Some(job) = jobs.get(n) else { break };
                     match download_file(&engine, &job.url, &job.path).await {
                         Ok(Outcome::Downloaded) => {
-                            write_tags(&job.path, &job.tags);
+                            keep_tags(&engine.store, &job.path, &job.tags);
                             done.fetch_add(1, Ordering::SeqCst);
                         }
                         Ok(Outcome::Skipped) => {}
@@ -436,6 +493,24 @@ mod tests {
         std::fs::write(dir.join("b.png.txt"), "Blue Sky\n\n  wolf \n").unwrap();
         assert_eq!(super::super::files::sidecar_tags(&dir.join("b.png").to_string_lossy()).as_deref(), Some("blue_sky wolf"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tags_go_inside_jpeg_and_png() {
+        assert_eq!(crc32(b"IEND"), 0xAE42_6082);
+        let packet = xmp_packet(&["red_fox", "a<b"]);
+        assert!(packet.contains("<rdf:li>red_fox</rdf:li><rdf:li>a&lt;b</rdf:li>"));
+        let picture = image::DynamicImage::new_rgb8(4, 4);
+        for format in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            picture.write_to(&mut bytes, format).unwrap();
+            let with = with_xmp(bytes.get_ref(), &packet).unwrap();
+            // Still a picture, the packet is in it, and a second time adds nothing.
+            assert_eq!(image::load_from_memory_with_format(&with, format).unwrap().width(), 4);
+            assert!(with.windows(packet.len()).any(|w| w == packet.as_bytes()));
+            assert!(with_xmp(&with, &packet).is_none());
+        }
+        assert!(with_xmp(b"GIF89a", &packet).is_none());
     }
 
     #[test]
