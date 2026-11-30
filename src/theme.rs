@@ -2,7 +2,7 @@
 use eframe::egui::epaint::text::VariationCoords;
 use eframe::egui::style::{ScrollStyle, TextCursorStyle, WidgetVisuals};
 use eframe::egui::{self, Color32, CornerRadius, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Margin, RichText, Sense, Shadow, Stroke, TextStyle, Theme, Vec2, Visuals};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU8, Ordering};
 use std::sync::Arc;
 
 /// The spacing scale (4 px steps).
@@ -146,6 +146,27 @@ pub const NAVY: Tokens = Tokens {
     gloss: 0,
 };
 
+/// OLED: MSG's coral on all black, the picture's glow behind everything covered too, for screens whose black is off.
+pub const OLED: Tokens = Tokens {
+    base: Color32::BLACK,
+    surface: Color32::from_rgb(0x0e, 0x0e, 0x10),
+    raised: Color32::from_rgb(0x18, 0x18, 0x1b),
+    top: Color32::from_rgb(0x2a, 0x2a, 0x2f),
+    text: DARK.text,
+    text2: DARK.text2,
+    muted: DARK.muted,
+    accent: DARK.accent,
+    apricot: DARK.apricot,
+    lavender: DARK.lavender,
+    hairline: alpha(255, 255, 255, 22),
+    control: alpha(255, 255, 255, 14),
+    hover: alpha(255, 255, 255, 28),
+    press: DARK.press,
+    glass: alpha(0, 0, 0, 215),
+    ambient: alpha(0, 0, 0, 255),
+    gloss: 0,
+};
+
 /// Sky: sky blue, aqua and grass green, clear glass with a shine.
 pub const SKY_LIGHT: Tokens = Tokens {
     base: Color32::from_rgb(0xdc, 0xec, 0xf7),
@@ -188,7 +209,8 @@ pub const SKY_DARK: Tokens = Tokens {
 };
 
 /// The themes: (setting, name, dark, light). A theme without a light look has `None`.
-pub const THEMES: [(&str, &str, &Tokens, Option<&Tokens>); 3] = [("msg", "MSG", &DARK, Some(&LIGHT)), ("navy", "Navy", &NAVY, None), ("sky", "Sky", &SKY_DARK, Some(&SKY_LIGHT))];
+pub const THEMES: [(&str, &str, &Tokens, Option<&Tokens>); 4] =
+    [("msg", "MSG", &DARK, Some(&LIGHT)), ("navy", "Navy", &NAVY, None), ("sky", "Sky", &SKY_DARK, Some(&SKY_LIGHT)), ("oled", "OLED", &OLED, None)];
 
 /// A theme saved under the name it had before (until 29.11.2026), by its name now.
 pub fn renamed(name: &str) -> Option<&'static str> {
@@ -199,24 +221,48 @@ pub fn renamed(name: &str) -> Option<&'static str> {
     }
 }
 
-/// The chosen theme, an index in THEMES.
-static THEME: AtomicU8 = AtomicU8::new(0);
+/// The theme's colours as they are used, dark and light: set_theme makes them, and they are never freed, so `tok`
+/// can hand them out for good (a few hundred bytes each time the look changes).
+static IN_USE: AtomicPtr<(Tokens, Option<Tokens>)> = AtomicPtr::new(std::ptr::null_mut());
 
 pub fn tok(ctx: &egui::Context) -> &'static Tokens {
-    let (_, _, dark, light) = THEMES[THEME.load(Ordering::Relaxed) as usize];
+    // SAFETY: what IN_USE points to is never freed (set_theme).
+    let (dark, light) = match unsafe { IN_USE.load(Ordering::Acquire).as_ref() } {
+        Some((dark, light)) => (dark, light.as_ref()),
+        None => (&DARK, None),
+    };
     match light {
         Some(light) if ctx.theme() == Theme::Light => light,
         _ => dark,
     }
 }
 
-/// Takes the theme into use (unknown: MSG). Returns whether it has a light look.
-pub fn set_theme(ctx: &egui::Context, name: &str) -> bool {
+/// The theme with the user's own accent colour (`accentColor`).
+fn customized(t: &Tokens, accent: Option<Color32>) -> Tokens {
+    let mut t = *t;
+    if let Some(a) = accent {
+        t.accent = a;
+        t.press = Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), 60);
+    }
+    t
+}
+
+/// "#3cb371" as a colour.
+pub fn hex_color(text: &str) -> Option<Color32> {
+    let hex = text.trim().trim_start_matches('#');
+    let part = |n: usize| hex.get(n..n + 2).and_then(|p| u8::from_str_radix(p, 16).ok());
+    (hex.len() == 6).then(|| Some(Color32::from_rgb(part(0)?, part(2)?, part(4)?))).flatten()
+}
+
+/// Takes the theme into use (unknown: MSG), with the user's own `accent` if one is chosen. Returns whether it has a
+/// light look.
+pub fn set_theme(ctx: &egui::Context, name: &str, accent: Option<Color32>) -> bool {
     let n = THEMES.iter().position(|th| th.0 == name).unwrap_or(0);
-    THEME.store(n as u8, Ordering::Relaxed);
     let (_, _, dark, light) = THEMES[n];
-    ctx.set_visuals_of(Theme::Dark, visuals(dark, true));
-    ctx.set_visuals_of(Theme::Light, light.map_or_else(|| visuals(dark, true), |l| visuals(l, false)));
+    let (dark, light) = (customized(dark, accent), light.map(|l| customized(l, accent)));
+    ctx.set_visuals_of(Theme::Dark, visuals(&dark, true));
+    ctx.set_visuals_of(Theme::Light, light.as_ref().map_or_else(|| visuals(&dark, true), |l| visuals(l, false)));
+    IN_USE.store(Box::into_raw(Box::new((dark, light))), Ordering::Release);
     light.is_some()
 }
 
@@ -349,7 +395,7 @@ pub fn paint_title_bar(window: isize, t: &Tokens, dark: bool) {
 /// The fonts and the styles of both themes. Once, at the start.
 pub fn install(ctx: &egui::Context) {
     ctx.set_fonts(fonts());
-    set_theme(ctx, "msg");
+    set_theme(ctx, "msg", None);
     ctx.all_styles_mut(|style| {
         style.text_styles = [
             (TextStyle::Small, FontId::proportional(11.0)),
@@ -656,4 +702,18 @@ pub fn row<R>(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>, add: impl F
 pub fn note(ui: &mut egui::Ui, text: &str) {
     ui.add_space(S1);
     ui.label(RichText::new(text).size(12.0).color(tok(ui.ctx()).muted));
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn own_colours_on_top_of_the_theme() {
+        assert_eq!(hex_color("#3cb371"), Some(Color32::from_rgb(0x3c, 0xb3, 0x71)));
+        assert_eq!((hex_color("3CB371"), hex_color(""), hex_color("#12345"), hex_color("#zz0000")), (Some(Color32::from_rgb(0x3c, 0xb3, 0x71)), None, None, None));
+        let green = hex_color("#3cb371");
+        let (dark, light) = (customized(&DARK, green), customized(&LIGHT, green));
+        assert_eq!((dark.accent, light.accent, dark.base), (Color32::from_rgb(0x3c, 0xb3, 0x71), Color32::from_rgb(0x3c, 0xb3, 0x71), DARK.base));
+        assert_eq!((OLED.base, customized(&OLED, None).accent), (Color32::BLACK, DARK.accent));
+    }
 }

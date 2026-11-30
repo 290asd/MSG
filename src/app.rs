@@ -514,6 +514,8 @@ impl App {
         }
         app.make_player = Some(Box::new(make_player));
         app.show_tags = app.flag("showTags");
+        // The interface at the size it was left.
+        cc.egui_ctx.set_zoom_factor(app.number("uiScale") as f32);
         super::theme::install(&cc.egui_ctx);
         theme::set_motion(&cc.egui_ctx, &app.text("animations"));
         app.apply_theme(&cc.egui_ctx);
@@ -614,7 +616,8 @@ impl App {
         if let Some(name) = theme::renamed(&self.text("themeName")) {
             self.set("themeName", json!(name));
         }
-        let has_light = theme::set_theme(ctx, &self.text("themeName"));
+        // The user's own accent colour on the theme, if one is chosen.
+        let has_light = theme::set_theme(ctx, &self.text("themeName"), theme::hex_color(&self.text("accentColor")));
         ctx.set_theme(match self.text("appTheme").as_str() {
             _ if !has_light => egui::ThemePreference::Dark,
             "light" => egui::ThemePreference::Light,
@@ -2926,6 +2929,10 @@ impl eframe::App for App {
         self.media.poll(&ctx);
         self.handle_messages();
         self.handle_keys(&ctx);
+        // A size set with Ctrl + and Ctrl − (egui's own keys) or the slider is kept for the next start.
+        if (ctx.zoom_factor() as f64 - self.number("uiScale")).abs() > 0.001 {
+            self.set("uiScale", json!(ctx.zoom_factor()));
+        }
         if self.flag("gestures") {
             self.swipe_back(&ctx);
         }

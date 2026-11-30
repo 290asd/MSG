@@ -292,6 +292,7 @@ fn number_default(key: &str) -> f64 {
         "readingThumbWidth" => 220.0,
         "secondsPerSlide" => 6.0,
         "thumbHeight" => 42.0,
+        "uiScale" => 1.0,
         "videoVolume" => 0.5,
         _ => 0.0,
     }

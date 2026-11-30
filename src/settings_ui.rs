@@ -326,6 +326,28 @@ impl App {
                     self.apply_theme(ctx);
                 }
             }
+            // Your own accent colour on any theme (accentColor; empty: the theme's own).
+            let now = theme::hex_color(&self.text("accentColor")).unwrap_or(tok(ctx).accent);
+            let mut rgb = [now.r(), now.g(), now.b()];
+            let (own, picked) = theme::row(ui, "Accent colour", |ui| {
+                let own = theme::button(ui, "Theme's own").clicked();
+                (own, egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed())
+            });
+            if own || picked {
+                let hex = if own { String::new() } else { format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]) };
+                self.set("accentColor", json!(hex));
+                self.apply_theme(ctx);
+            }
+            // The size of everything (uiScale), taken into use when let go: the window would change under the pointer.
+            let held = egui::Id::new("interface size held");
+            let mut zoom = ctx.data(|d| d.get_temp::<f32>(held)).unwrap_or(ctx.zoom_factor());
+            let slider = theme::row(ui, "Size of the interface (also Ctrl + and Ctrl −)", |ui| ui.add(egui::Slider::new(&mut zoom, 0.75..=2.0).fixed_decimals(2)));
+            if slider.dragged() {
+                ctx.data_mut(|d| d.insert_temp(held, zoom));
+            } else if slider.drag_stopped() || slider.changed() {
+                ctx.data_mut(|d| d.remove::<f32>(held));
+                ctx.set_zoom_factor(zoom);
+            }
             let chosen = match self.text("animations").as_str() {
                 "off" => 0,
                 "slow" => 2,
