@@ -499,7 +499,7 @@ impl App {
             });
         });
         let n = super::session::FOR_YOU_TAGS;
-        theme::note(ui, &format!("Each dot is one of the tags that weigh most in your favorites: further right, the more posts on e621 have it; higher, the more it weighs in your taste (artists most, then characters and species, and newer favorites more than old ones). The search takes the {n} that your favorites have most often compared with e621, on the shaded side of the dashed line, so a tag that most posts have stays out however much you like it. It asks for the last three days' best with them, and for the last three days of what you follow (Following, below, on e621). The page is ordered by all the tags here, and a name you follow weighs as much as your heaviest tag."));
+        theme::note(ui, &format!("Each dot is one of the tags that weigh most in your favorites: further right, the more posts on e621 have it; higher, the more it weighs in your taste (artists most, then characters and species, and newer favorites more than old ones; a word of a saved search counts as about ten new favorites of an artist). The search takes the {n} that your favorites have most often compared with e621, on the shaded side of the dashed line, so a tag that most posts have stays out however much you like it. It asks for the last three days' best with them, and for the last three days of what you follow (Following, below, on e621). The page is ordered by all the tags here, and a name you follow weighs as much as your heaviest tag."));
         if build {
             self.build_for_you_chart();
         }

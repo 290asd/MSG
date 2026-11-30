@@ -639,8 +639,12 @@ const FOR_YOU_CANDIDATES: usize = 300;
 pub const FOR_YOU_TAGS: usize = 38;
 /// ...and so many posts a page (e621's most), so the order has more than the most popular hundred to choose from.
 const FOR_YOU_PAGE: usize = 320;
+/// The taste a word of a saved search (keys 1–0) adds: about ten new favorites of an artist. Measured 30.11.2026 with
+/// the search history too (10 a search, halving every 25): that narrowed the page to one kind, so it was left out.
+const SAVED_TASTE: f32 = 30.0;
 
-/// Algorithms (24): the For you page from the favorites' taste. e621 tells how many posts the strongest tags have
+/// Algorithms (24): the For you page from the favorites' taste, and the saved searches' words (SAVED_TASTE each).
+/// e621 tells how many posts the strongest tags have
 /// (tags.json; a tag e621 doesn't have is left out), and the search asks for the last three days' best
 /// (`~a ~b … order:score date:3days`) of the tags the favorites have most often compared with e621 (taste per post).
 /// A tag that most posts have would turn it into e621's overall best (measured 30.11.2026: 95 of 100). What you follow
@@ -649,6 +653,8 @@ const FOR_YOU_PAGE: usize = 320;
 pub fn for_you(engine: &Engine, tx: Sender<Msg>, generation: u64, taste: Vec<(String, f32)>, skip: HashSet<(String, String)>, blacklist: HashSet<String>) {
     let engine = engine.clone();
     engine.rt.clone().spawn(async move {
+        let saved = engine.store.get("quickSearches").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        let taste = with_saved(taste, saved.iter().filter_map(|q| q["tags"].as_str()).flat_map(tag_words).collect());
         let strongest: Vec<(String, f32)> = taste.into_iter().filter(|(t, _)| !blacklist.contains(t) && !t.contains(':')).take(FOR_YOU_CANDIDATES).collect();
         let mut counts: HashMap<String, f64> = HashMap::new();
         for chunk in strongest.chunks(100) {
@@ -669,6 +675,25 @@ pub fn for_you(engine: &Engine, tx: Sender<Msg>, generation: u64, taste: Vec<(St
         let _ = tx.send(Msg::ForYou { generation, queries, ranking: Arc::new(Ranking { weights, skip }), tags });
         engine.wake();
     });
+}
+
+/// A search's words that are tags: no metatags, exclusions or wildcards; `~` (any of) doesn't matter here.
+fn tag_words(text: &str) -> Vec<String> {
+    text.split_whitespace().filter(|w| !w.starts_with('-') && !w.contains([':', '*'])).map(|w| w.trim_start_matches('~').to_lowercase()).filter(|w| !w.is_empty()).collect()
+}
+
+/// The taste with SAVED_TASTE more for each of the saved searches' words, most first again.
+fn with_saved(taste: Vec<(String, f32)>, saved: HashSet<String>) -> Vec<(String, f32)> {
+    if saved.is_empty() {
+        return taste;
+    }
+    let mut all: HashMap<String, f32> = taste.into_iter().collect();
+    for word in saved {
+        *all.entry(word).or_default() += SAVED_TASTE;
+    }
+    let mut taste: Vec<(String, f32)> = all.into_iter().collect();
+    taste.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    taste
 }
 
 /// Algorithms (24): what For you's search was made of: each tag e621 knows as (tag, taste, posts there), the most taste
@@ -883,6 +908,12 @@ mod tests {
         assert!(queries[0].starts_with("~t0 ~t1 "));
         assert_eq!(queries[0].split(' ').count(), FOR_YOU_TAGS + 2);
         assert!(for_you_plan(vec![], &counts).0.is_empty());
+        // A saved search's tag words add to the taste, once each, and the strongest come first again.
+        let saved: HashSet<String> = ["~B c -d rating:e g* c", "rare"].iter().flat_map(|q| tag_words(q)).collect();
+        assert_eq!(saved, HashSet::from(["b".to_string(), "c".to_string(), "rare".to_string()]));
+        let taste = with_saved(vec![("a".to_string(), 50.0), ("b".to_string(), 40.0)], saved);
+        assert_eq!(taste[0], ("b".to_string(), 40.0 + SAVED_TASTE));
+        assert_eq!(taste.len(), 4);
     }
 
     fn id_owner(s: &Slide) -> String {
