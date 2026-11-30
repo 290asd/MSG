@@ -56,7 +56,8 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Downloads & storage", "betaDownloadFaves", "A download becomes a favorite too"),
     ("Downloads & storage", "betaNameTemplate", "Name downloads from a template, like {artist}/{id}.{ext}"),
     ("Downloads & storage", "betaXmp", "Tags inside downloaded JPEG and PNG files too, where Explorer and photo programs show them"),
-    ("Downloads & storage", "betaSpeedLimit", "A speed limit for downloads: the Download button, Download all and the offline copies together"),
+    ("Downloads & storage", "betaPoolCbz", "A pool as one CBZ file for comic readers: the side panel's book button while you read an e621 pool"),
+    ("Downloads & storage", "betaSpeedLimit","A speed limit for downloads: the Download button, Download all and the offline copies together"),
     ("Hotkeys", "betaKeyCombos", "One key, several actions: the picture's own go first and moving to another picture last, so a key for Fave and Next faves the one on the screen"),
 ];
 

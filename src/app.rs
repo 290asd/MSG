@@ -1555,6 +1555,16 @@ impl App {
         }
     }
 
+    /// Beta (90): the e621 pool being read, if it is one.
+    fn pool_being_read(&self) -> Option<u64> {
+        self.search.as_ref().filter(|_| self.mode == Mode::Slideshow).and_then(|s| s.pool()).map(|p| p.0)
+    }
+
+    fn save_pool_cbz(&mut self, id: u64) {
+        self.downloader.pool_cbz(id);
+        self.notice("Saving the pool as CBZ…");
+    }
+
     /// The name of the pool being read, if it is one (a download's {pool}, beta).
     fn pool_name(&self) -> Option<String> {
         self.search.as_ref().filter(|_| self.mode == Mode::Slideshow).and_then(|s| s.pool()).map(|p| p.1.replace('_', " "))
@@ -2801,6 +2811,12 @@ impl App {
             if self.flag("betaShuffle") && theme::icon_button(ui, icon::SHUFFLE, "Shuffle the rest of the list", false).clicked() {
                 self.shuffle();
             }
+            // Beta (90): the pool being read, as one file.
+            if let Some(id) = self.pool_being_read().filter(|_| self.flag("betaPoolCbz")) {
+                if theme::icon_button(ui, icon::BOOK_DOWN, "Save the whole pool as one CBZ file, which comic readers open", false).clicked() {
+                    self.save_pool_cbz(id);
+                }
+            }
             if theme::icon_button(ui, icon::TAGS, "Keep this panel open beside the picture", self.show_tags).clicked() {
                 self.show_tags = !self.show_tags;
                 self.set("showTags", json!(self.show_tags));
@@ -3610,6 +3626,12 @@ impl App {
                 }
                 // Home › Following: pause or read again (beta).
                 Some(("pause", tags)) => self.toggle_pause(tags),
+                // Beta (90): the pool being read as CBZ.
+                _ if action == "cbz" => {
+                    if let Some(id) = self.pool_being_read() {
+                        self.save_pool_cbz(id);
+                    }
+                }
                 // Hottest that many periods back (beta).
                 Some(("hot", back)) => {
                     self.hot_back = back.parse().unwrap_or(0);

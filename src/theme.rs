@@ -53,6 +53,7 @@ pub mod icon {
     pub const SHUFFLE: char = '\u{e15e}';
     pub const LINK: char = '\u{e102}';
     pub const FOLDER: char = '\u{e247}';
+    pub const BOOK_DOWN: char = '\u{e3ee}';
 }
 
 /// The colours of a theme.

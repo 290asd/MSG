@@ -118,6 +118,68 @@ fn with_xmp(bytes: &[u8], packet: &str) -> Option<Vec<u8>> {
     Some([bytes.get(..at)?, &insert, &bytes[at..]].concat())
 }
 
+/// Beta (90): the pool's pictures (gifs too, not videos) by the pool's order, read as the slideshow reads them (100
+/// a request, through the filters), then zipped.
+async fn cbz(engine: &Engine, tx: &Sender<Msg>, id: u64) -> Result<String, String> {
+    use super::sites::{self, Site};
+    let pool = net::get_text(&engine.client, &engine.store, &sites::pool_url(id)).await.ok().and_then(|body| super::session::parse_pool(&body)).ok_or("The pool couldn't be read.")?;
+    let cfg = super::session::config(&engine.store);
+    let mut files = HashMap::new();
+    for ids in pool.post_ids.chunks(100) {
+        let list: Vec<String> = ids.iter().map(u64::to_string).collect();
+        let body = net::get_text(&engine.client, &engine.store, &format!("{}/posts.json?tags=id:{}&limit=100", Site::E621.url(), list.join(","))).await?;
+        files.extend(sites::parse(&cfg, Site::E621, &body)?.0.into_iter().filter_map(|s| Some((s.id.as_u64()?, s.file_url))));
+    }
+    let pages: Vec<&String> = pool.post_ids.iter().filter_map(|id| files.get(id)).filter(|u| matches!(super::slide::MediaType::from_path(u), super::slide::MediaType::Image | super::slide::MediaType::Gif)).collect();
+    let name = format!("{}.cbz", clean_file_name(&pool.name));
+    if pages.is_empty() {
+        return Err(format!("Nothing of {name} could be saved: the filters hid it all, or it is all videos."));
+    }
+    let target = download_path(&engine.store, &format!("downloads/{name}"))?;
+    let parts = PathBuf::from(format!("{}-pages", target.to_string_lossy()));
+    std::fs::create_dir_all(&parts).map_err(|e| e.to_string())?;
+    let mut done = vec![];
+    for (n, url) in pages.iter().enumerate() {
+        let ending = url.split(['?', '#']).next().and_then(|u| u.rsplit_once('.')).map_or("jpg", |(_, e)| e);
+        let file = parts.join(format!("{:04}.{}", n + 1, ending.to_lowercase()));
+        download_file(engine, url, &file).await.map_err(|e| format!("Saving {name} stopped at page {} ({e}). Try again to go on.", n + 1))?;
+        done.push(file);
+        if (n + 1) % 10 == 0 {
+            Downloader::say(engine, tx, format!("Saving {name}: {} / {}", n + 1, pages.len()));
+        }
+    }
+    write_zip(&target, &done)?;
+    let _ = std::fs::remove_dir_all(&parts);
+    Ok(format!("Saved {name} ({} pages)", done.len()))
+}
+
+/// Beta (90): `files` in a ZIP as they are (pictures don't shrink), each by its file name: what a CBZ is. Through
+/// `.part`, so a stopped one never looks finished.
+fn write_zip(target: &Path, files: &[PathBuf]) -> Result<(), String> {
+    use std::io::Write;
+    let too_big = |_| "too big for a CBZ (4 GB)".to_string();
+    let part = PathBuf::from(format!("{}.part", target.to_string_lossy()));
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&part).map_err(|e| e.to_string())?);
+    let (mut central, mut offset) = (vec![], 0u64);
+    for file in files {
+        let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
+        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let size = u32::try_from(bytes.len()).map_err(too_big)?;
+        // Both headers' common part: version 2.0, no flags, stored, 1.1.1980, the CRC, the sizes, the name's length.
+        let common = [&20u16.to_le_bytes()[..], &[0; 6], &0x21u16.to_le_bytes(), &crc32(&bytes).to_le_bytes(), &size.to_le_bytes(), &size.to_le_bytes(), &(name.len() as u16).to_le_bytes(), &[0; 2]].concat();
+        let local = [&0x0403_4b50u32.to_le_bytes()[..], &common, name.as_bytes()].concat();
+        let at = u32::try_from(offset).map_err(too_big)?;
+        central.extend([&0x0201_4b50u32.to_le_bytes()[..], &20u16.to_le_bytes(), &common, &[0; 10], &at.to_le_bytes(), name.as_bytes()].concat());
+        out.write_all(&local).and_then(|_| out.write_all(&bytes)).map_err(|e| e.to_string())?;
+        offset += (local.len() + bytes.len()) as u64;
+    }
+    let count = (files.len() as u16).to_le_bytes();
+    let end = [&0x0605_4b50u32.to_le_bytes()[..], &[0; 4], &count, &count, &(central.len() as u32).to_le_bytes(), &u32::try_from(offset).map_err(too_big)?.to_le_bytes(), &[0; 2]].concat();
+    out.write_all(&central).and_then(|_| out.write_all(&end)).and_then(|_| out.flush()).map_err(|e| e.to_string())?;
+    drop(out);
+    std::fs::rename(&part, target).map_err(|e| e.to_string())
+}
+
 /// PNG's CRC-32.
 fn crc32(bytes: &[u8]) -> u32 {
     !bytes.iter().fold(!0u32, |crc, &b| (0..8).fold(crc ^ b as u32, |c, _| if c & 1 == 1 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 }))
@@ -217,6 +279,16 @@ impl Downloader {
 
     pub fn cancel_bulk(&self) {
         self.bulk_cancelled.store(true, Ordering::SeqCst);
+    }
+
+    /// Beta (90): a whole e621 pool as one CBZ (its pictures in order in a ZIP, which comic readers open) in the
+    /// download folder. The pages come through download_file (the speed limit; a stopped one goes on where it was).
+    pub fn pool_cbz(&self, id: u64) {
+        let (engine, tx) = (self.engine.clone(), self.tx.clone());
+        self.engine.rt.spawn(async move {
+            let (Ok(text) | Err(text)) = cbz(&engine, &tx, id).await;
+            Self::say(&engine, &tx, text);
+        });
     }
 
     /// Download all favorites: (address, tags), 3 files at a time, into `folder` (like "MSG/favorites").
@@ -511,6 +583,30 @@ mod tests {
             assert!(with_xmp(&with, &packet).is_none());
         }
         assert!(with_xmp(b"GIF89a", &packet).is_none());
+    }
+
+    #[test]
+    fn pages_go_into_a_zip() {
+        let dir = std::env::temp_dir().join("msg-cbz-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pages: Vec<PathBuf> = [("0001.jpg", &b"one"[..]), ("0002.png", b"page two")]
+            .iter()
+            .map(|(name, bytes)| {
+                std::fs::write(dir.join(name), bytes).unwrap();
+                dir.join(name)
+            })
+            .collect();
+        write_zip(&dir.join("a.cbz"), &pages).unwrap();
+        let zip = std::fs::read(dir.join("a.cbz")).unwrap();
+        let end = &zip[zip.len() - 22..];
+        assert_eq!((&end[..4], u16::from_le_bytes([end[10], end[11]])), (&0x0605_4b50u32.to_le_bytes()[..], 2));
+        // The second page's central entry (after the first one's 46 bytes and name) says where its header is.
+        let second = u32::from_le_bytes(end[16..20].try_into().unwrap()) as usize + 46 + 8;
+        let at = u32::from_le_bytes(zip[second + 42..second + 46].try_into().unwrap()) as usize;
+        assert_eq!((&zip[at + 30..at + 38], &zip[at + 38..at + 46]), (&b"0002.png"[..], &b"page two"[..]));
+        assert_eq!(u32::from_le_bytes(zip[at + 14..at + 18].try_into().unwrap()), crc32(b"page two"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

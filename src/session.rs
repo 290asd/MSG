@@ -735,7 +735,7 @@ async fn pools_of(engine: &Engine, tx: &Sender<Msg>, favorites: &[String], saved
     Ok((found.len(), pools))
 }
 
-fn parse_pool(body: &str) -> Option<Pool> {
+pub fn parse_pool(body: &str) -> Option<Pool> {
     let v: Value = serde_json::from_str(body).ok()?;
     Some(Pool {
         id: v.get("id")?.as_u64()?,
