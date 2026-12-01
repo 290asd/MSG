@@ -50,6 +50,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Sites & accounts", "betaPhilomena", "Furbooru, Manebooru and Ponybooru among the sites (Philomena sites like Derpibooru)"),
     ("Sites & accounts", "betaWallhaven", "Wallhaven among the sites: wallpapers, safe and sketchy ones (its search gives no tags, so the blacklist sees only the category)"),
     ("Sites & accounts", "betaPaheal", "Rule34.paheal among the sites (it has no ratings or scores, so all of it counts as explicit)"),
+    ("Sites & accounts", "betaCustomSites", "Sites of your own: any Danbooru, Moebooru, Gelbooru 0.2, Philomena or Shimmie booru by its address"),
     ("Sites & accounts", "betaPinLock", "PIN lock: MSG asks for a PIN when it starts, before it shows anything"),
     ("Sites & accounts", "betaProxy", "A proxy (HTTP) for everything MSG fetches, videos too, but not for this computer or your home network"),
     ("Sites & accounts", "betaMirrors","Other addresses for sites (mirrors), for a site that can't be reached at its own"),
@@ -550,7 +551,7 @@ impl App {
             for site in self.sites_shown() {
                 let mut on = ticked.contains(&site);
                 if theme::row(ui, site.name(), |ui| theme::toggle(ui, &mut on).changed()) {
-                    let map: serde_json::Map<String, Value> = Site::ALL.iter().map(|s| (s.id().to_string(), json!(if *s == site { on } else { ticked.contains(s) }))).collect();
+                    let map: serde_json::Map<String, Value> = Site::all().iter().map(|s| (s.id().to_string(), json!(if *s == site { on } else { ticked.contains(s) }))).collect();
                     self.set("sitesToSearch", Value::Object(map));
                 }
             }
@@ -1103,6 +1104,49 @@ impl App {
                     self.set("downloadTemplate", json!(text));
                 }
                 theme::note(ui, "Words: {artist} {site} {id} {md5} {name} (the file's own) {ext} {date} {pool}. A / makes a folder.");
+            }
+            // Beta (98): the sites added, and a new one by its address and engine.
+            "betaCustomSites" if on => {
+                use super::sites::{custom_address, set_custom, ENGINES};
+                let mut list: Vec<Value> = self.store.get("customSites").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+                let mut changed = false;
+                let mut gone = None;
+                for (n, entry) in list.iter().enumerate() {
+                    let engine = ENGINES.iter().find(|e| Some(e.1) == entry["engine"].as_str()).map_or("?", |e| e.2);
+                    let address = entry["url"].as_str().unwrap_or("");
+                    if theme::row(ui, format!("{address} ({engine})"), |ui| theme::button(ui, "Remove").clicked()) {
+                        gone = Some(n);
+                    }
+                }
+                if let Some(n) = gone {
+                    list.remove(n);
+                    changed = true;
+                }
+                let id = egui::Id::new("new custom site");
+                let (mut address, mut engine): (String, usize) = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
+                let names: Vec<&str> = ENGINES.iter().map(|e| e.2).collect();
+                if let Some(n) = theme::row(ui, "Engine of a new site", |ui| theme::choice(ui, &names, engine)) {
+                    engine = n;
+                }
+                let new_key = custom_address(&address).map(|(_, key)| key);
+                let taken = |key: &str| list.iter().any(|e| e["url"].as_str().and_then(custom_address).is_some_and(|(_, k)| k == key));
+                let ready = new_key.as_deref().is_some_and(|key| !taken(key));
+                let add = theme::row(ui, "Its address", |ui| {
+                    let add = ui.add_enabled_ui(ready, |ui| theme::button(ui, "Add")).inner.clicked();
+                    let field = ui.add(egui::TextEdit::singleline(&mut address).hint_text("https://booru.example.org").desired_width(260.0));
+                    add || (ready && field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                });
+                if add {
+                    list.push(json!({"url": address.trim(), "engine": ENGINES[engine].1}));
+                    address.clear();
+                    changed = true;
+                }
+                ui.ctx().data_mut(|d| d.insert_temp(id, (address, engine)));
+                if changed {
+                    set_custom(&list);
+                    self.set("customSites", Value::Array(list));
+                }
+                theme::note(ui, "A site added is in the Sites menu with the others, to tick. Danbooru 2, Moebooru (like Konachan), Gelbooru 0.2 (most index.php?page=post sites), Philomena (like Derpibooru) and Shimmie (with its Danbooru API; it tells no ratings, so the rating filter lets its posts through). No accounts: your keys go only to their own sites. Not on Hottest.");
             }
             // Beta (113): the controller is read only while this is on.
             "betaGamepad" => {

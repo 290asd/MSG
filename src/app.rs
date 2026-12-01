@@ -561,6 +561,8 @@ impl App {
             let _ = super::net::PROXY.set(proxy);
         }
         let engine = Engine { rt: rt.handle().clone(), client: super::net::client(), store: store.clone(), wake: Arc::new(move || ctx.request_repaint()) };
+        // Beta (98): the sites added in the settings.
+        sites::set_custom(&store.get("customSites").and_then(|v| v.as_array().cloned()).unwrap_or_default());
         // Beta (131): MSG listens for PuryFi from the start, so no picture is shown before it censors.
         if store.flag("betaPuryfi") {
             super::puryfi::start(store.number("puryfiPort") as u16, engine.wake.clone());
@@ -1891,7 +1893,7 @@ impl App {
         if ids.is_empty() {
             return;
         }
-        let map: serde_json::Map<String, Value> = Site::ALL.iter().map(|s| (s.id().to_string(), json!(ids.contains(&s.id())))).collect();
+        let map: serde_json::Map<String, Value> = Site::all().iter().map(|s| (s.id().to_string(), json!(ids.contains(&s.id())))).collect();
         self.set("sitesToSearch", Value::Object(map));
         let tags = quick["tags"].as_str().unwrap_or("").trim().to_string();
         let text = if tags.is_empty() { self.query.clone() } else { tags };
@@ -2591,9 +2593,9 @@ impl App {
         ui.painter().add(glass::frost(&ctx, rect, glass::Look { radius: 0.0, tint: t.ambient, passes: 6 }, 1.0));
     }
 
-    /// The sites to list: those of beta (97) only with its switch on.
+    /// The sites to list: those of a beta only with its switch on.
     pub fn sites_shown(&self) -> Vec<Site> {
-        Site::ALL.into_iter().filter(|s| s.beta().is_none_or(|beta| self.flag(beta))).collect()
+        Site::all().into_iter().filter(|s| s.beta().is_none_or(|beta| self.flag(beta))).collect()
     }
 
     fn sites_menu(&mut self, ui: &mut egui::Ui) {
@@ -2603,7 +2605,7 @@ impl App {
             for site in self.sites_shown() {
                 let mut on = ticked.contains(&site);
                 if ui.checkbox(&mut on, site.name()).changed() {
-                    let map: serde_json::Map<String, Value> = Site::ALL.iter().map(|s| (s.id().to_string(), json!(if *s == site { on } else { ticked.contains(s) }))).collect();
+                    let map: serde_json::Map<String, Value> = Site::all().iter().map(|s| (s.id().to_string(), json!(if *s == site { on } else { ticked.contains(s) }))).collect();
                     self.set("sitesToSearch", Value::Object(map));
                 }
             }

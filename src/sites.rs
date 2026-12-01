@@ -27,6 +27,67 @@ pub enum Site {
     Wallhaven,
     // Beta (99): Rule34.paheal (Shimmie).
     Paheal,
+    /// Beta (98): a site added in the settings (`customSites`), by its place in that list.
+    Custom(u8),
+}
+
+/// Beta (98): what a site added in the settings runs, which tells how it is asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Engine {
+    Danbooru,
+    Moebooru,
+    Gelbooru,
+    Philomena,
+    Shimmie,
+}
+
+/// Beta (98): the engines: (engine, its word in settings.json, its name).
+pub const ENGINES: [(Engine, &str, &str); 5] = [
+    (Engine::Danbooru, "danbooru", "Danbooru"),
+    (Engine::Moebooru, "moebooru", "Moebooru"),
+    (Engine::Gelbooru, "gelbooru", "Gelbooru 0.2"),
+    (Engine::Philomena, "philomena", "Philomena"),
+    (Engine::Shimmie, "shimmie", "Shimmie"),
+];
+
+#[derive(Clone, Copy)]
+struct Custom {
+    id: &'static str,
+    name: &'static str,
+    url: &'static str,
+    engine: Engine,
+}
+
+static CUSTOM: std::sync::RwLock<Vec<Custom>> = std::sync::RwLock::new(Vec::new());
+
+fn custom(n: u8) -> Option<Custom> {
+    CUSTOM.read().unwrap_or_else(|e| e.into_inner()).get(n as usize).copied()
+}
+
+/// Beta (98): the sites added in the settings, read when MSG starts and when the list changes. Their strings are
+/// kept as long as MSG runs (a few for each change), so a site's id, name and address are `&'static str` like the
+/// built-in ones'. A site listed twice counts once.
+pub fn set_custom(list: &[Value]) {
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let mut sites: Vec<Custom> = Vec::new();
+    for entry in list {
+        let Some((url, key)) = entry["url"].as_str().and_then(custom_address) else { continue };
+        let Some(engine) = ENGINES.iter().find(|e| Some(e.1) == entry["engine"].as_str()).map(|e| e.0) else { continue };
+        let id = format!("custom:{key}");
+        if sites.len() < 200 && !sites.iter().any(|s| s.id == id) {
+            sites.push(Custom { id: leak(id), name: leak(key), url: leak(url), engine });
+        }
+    }
+    *CUSTOM.write().unwrap_or_else(|e| e.into_inner()) = sites;
+}
+
+/// Beta (98): a site's address as MSG asks it (scheme, host, port and path, without the / at the end), and the host,
+/// port and path as its key.
+pub fn custom_address(text: &str) -> Option<(String, String)> {
+    let url = crate::net::web_url(text.trim())?;
+    let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
+    let key = format!("{}{port}{}", url.host_str()?, url.path().trim_end_matches('/'));
+    Some((format!("{}://{key}", url.scheme()), key))
 }
 
 impl Site {
@@ -35,12 +96,35 @@ impl Site {
         Site::Rule34, Site::Paheal, Site::Safebooru, Site::Tantabus, Site::Wallhaven, Site::Xbooru, Site::Yandere, Site::Hydrus, Site::Local,
     ];
 
+    /// All the sites: the built-in ones, then those added in the settings (beta 98), then Hydrus and your folders.
+    pub fn all() -> Vec<Site> {
+        let added = CUSTOM.read().unwrap_or_else(|e| e.into_inner()).len() as u8;
+        let (sites, own) = Site::ALL.split_at(Site::ALL.len() - 2);
+        sites.iter().copied().chain((0..added).map(Site::Custom)).chain(own.iter().copied()).collect()
+    }
+
+    /// How a site is asked: itself, or for a site added in the settings (beta 98) the built-in site of its engine
+    /// that takes no account (so no key of another site goes to it).
+    pub fn kind(self) -> Site {
+        match self {
+            Site::Custom(n) => match custom(n).map(|c| c.engine) {
+                Some(Engine::Danbooru) | None => Site::Danbooru,
+                Some(Engine::Moebooru) => Site::Konachan,
+                Some(Engine::Gelbooru) => Site::Xbooru,
+                Some(Engine::Philomena) => Site::Furbooru,
+                Some(Engine::Shimmie) => Site::Paheal,
+            },
+            other => other,
+        }
+    }
+
     /// The Settings › Beta switch a site comes with: without it the site isn't listed or searched.
     pub fn beta(self) -> Option<&'static str> {
         match self {
             Site::Furbooru | Site::Manebooru | Site::Ponybooru => Some("betaPhilomena"),
             Site::Wallhaven => Some("betaWallhaven"),
             Site::Paheal => Some("betaPaheal"),
+            Site::Custom(_) => Some("betaCustomSites"),
             _ => None,
         }
     }
@@ -65,11 +149,12 @@ impl Site {
             Site::Ponybooru => "PONY",
             Site::Wallhaven => "WALL",
             Site::Paheal => "PAHE",
+            Site::Custom(n) => custom(n).map_or("", |c| c.id),
         }
     }
 
     pub fn from_id(id: &str) -> Option<Site> {
-        Site::ALL.into_iter().find(|s| s.id() == id)
+        Site::all().into_iter().find(|s| s.id() == id)
     }
 
     pub fn name(self) -> &'static str {
@@ -91,6 +176,7 @@ impl Site {
             Site::Ponybooru => "Ponybooru",
             Site::Wallhaven => "Wallhaven",
             Site::Paheal => "Rule34.paheal",
+            Site::Custom(n) => custom(n).map_or("", |c| c.name),
         }
     }
 
@@ -111,13 +197,14 @@ impl Site {
             Site::Ponybooru => "https://ponybooru.org",
             Site::Wallhaven => "https://wallhaven.cc",
             Site::Paheal => "https://rule34.paheal.net",
+            Site::Custom(n) => custom(n).map_or("", |c| c.url),
             // Hydrus's address is in the settings (hydrus::base).
             Site::Hydrus | Site::Local => "",
         }
     }
 
     pub fn page_limit(self) -> usize {
-        match self {
+        match self.kind() {
             Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => 50,
             // Without an API key Wallhaven gives 24 a page, whatever is asked.
             Site::Wallhaven => 24,
@@ -378,13 +465,15 @@ const PAHEAL_TERMS: &[(&str, &str)] = &[
 ];
 
 pub fn site_query(site: Site, text: &str) -> String {
-    let terms = match site {
+    let terms = match site.kind() {
         Site::Danbooru | Site::E621 | Site::Konachan | Site::Yandere => DANBOORU_TERMS,
         Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => PHILOMENA_TERMS,
         Site::Gelbooru | Site::Xbooru => GELBOORU_TERMS,
         Site::Rule34 | Site::Safebooru => RULE34_TERMS,
-        Site::Paheal => PAHEAL_TERMS,
-        Site::Hydrus | Site::Local | Site::Wallhaven => &[],
+        // Another Shimmie may have ratings.
+        Site::Paheal if site == Site::Paheal => PAHEAL_TERMS,
+        Site::Paheal => DANBOORU_TERMS,
+        Site::Hydrus | Site::Local | Site::Wallhaven | Site::Custom(_) => &[],
     };
     let mut query = hot_query(site, text.trim());
     for (pattern, replacement) in terms {
@@ -459,7 +548,7 @@ fn enc(s: &str) -> String {
 /// Where a site lists the tags starting with `word`. None: your folders have no tag list.
 pub fn tag_suggestions_url(site: Site, word: &str) -> Option<String> {
     let (base, w) = (site.url(), enc(word));
-    Some(match site {
+    Some(match site.kind() {
         Site::E621 | Site::Danbooru => format!("{base}/tags.json?search%5Bname_matches%5D={w}*&search%5Border%5D=count&limit=10"),
         Site::Konachan | Site::Yandere => format!("{base}/tag.json?name={w}*&order=count&limit=10"),
         Site::Gelbooru => format!("{base}/index.php?page=autocomplete2&term={w}&type=tag_query&limit=10"),
@@ -468,7 +557,7 @@ pub fn tag_suggestions_url(site: Site, word: &str) -> Option<String> {
         Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => format!("{base}/api/v1/json/search/tags?q={w}*&per_page=10"),
         Site::Paheal => format!("{base}/api/internal/autocomplete?s={w}"),
         // Wallhaven has no tag list to ask.
-        Site::Hydrus | Site::Local | Site::Wallhaven => return None,
+        Site::Hydrus | Site::Local | Site::Wallhaven | Site::Custom(_) => return None,
     })
 }
 
@@ -508,7 +597,7 @@ pub fn request_url(c: &Config, cursor: &Cursor, search: &str) -> Option<String> 
     let limit = site.page_limit();
     let base = site.url();
     let query = enc(&site_query(site, search));
-    Some(match site {
+    Some(match site.kind() {
         Site::E621 => {
             if let Some(pool) = &cursor.pool {
                 let ids: Vec<String> = pool.post_ids.iter().skip(cursor.page * limit).take(limit).map(|i| i.to_string()).collect();
@@ -550,7 +639,7 @@ pub fn request_url(c: &Config, cursor: &Cursor, search: &str) -> Option<String> 
         // Safe and sketchy (nsfw needs an API key); the rating filter takes what isn't wanted.
         Site::Wallhaven => format!("{base}/api/v1/search?q={query}&page={page}&purity=110&sorting=date_added&order=desc"),
         Site::Paheal => format!("{base}/api/danbooru/find_posts?tags={query}&page={page}&limit={limit}"),
-        Site::Hydrus | Site::Local => return None,
+        Site::Hydrus | Site::Local | Site::Custom(_) => return None,
     })
 }
 
@@ -565,26 +654,31 @@ pub fn parse(c: &Config, site: Site, body: &str) -> Result<(Vec<Slide>, usize), 
 }
 
 fn parse_posts(c: &Config, site: Site, body: &str) -> Result<(Vec<Slide>, usize), String> {
-    match site {
+    match site.kind() {
         Site::E621 => json_posts(body, None)
             .or_else(|_| json_posts(body, Some("posts")))
             .map(|p| (p.iter().filter_map(|v| e621(c, &e621_old_post(v.clone()))).collect(), p.len())),
-        Site::Danbooru => json_posts(body, None).map(|p| (p.iter().filter_map(|v| danbooru(c, v)).collect(), p.len())),
+        Site::Danbooru => json_posts(body, None).map(|p| (p.iter().filter_map(|v| danbooru(c, site, v)).collect(), p.len())),
         Site::Konachan | Site::Yandere => json_posts(body, None).map(|p| (p.iter().filter_map(|v| moebooru(c, site, v)).collect(), p.len())),
         Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => json_posts(body, Some("images")).map(|p| (p.iter().filter_map(|v| philomena(c, site, v)).collect(), p.len())),
         Site::Safebooru => safebooru(c, body),
         Site::Gelbooru | Site::Rule34 | Site::Xbooru => dapi(c, site, body),
         Site::Wallhaven => json_posts(body, Some("data")).map(|p| (p.iter().filter_map(|v| wallhaven(c, v)).collect(), p.len())),
-        Site::Paheal => paheal(c, body),
-        Site::Hydrus | Site::Local => Ok((vec![], 0)),
+        Site::Paheal => paheal(c, site, body),
+        Site::Hydrus | Site::Local | Site::Custom(_) => Ok((vec![], 0)),
     }
 }
 
 /// Beta (99): Rule34.paheal's Danbooru-like answer (XML attributes). It has no ratings, and the score it gives is
 /// always 0, so every post counts as explicit and has no score. Its file addresses have no ending: the uploaded file's
 /// name gives the media type, and the address carries the ending as its query (?png), which the server ignores and a
-/// download's name takes (files::safe_file_name). The tags are lowercased, as on the other sites.
-fn paheal(c: &Config, body: &str) -> Result<(Vec<Slide>, usize), String> {
+/// download's name takes (files::safe_file_name). The tags are lowercased, as on the other sites. Another Shimmie
+/// (beta 98) gives no rating either, so its posts have none: the rating filter lets them through.
+fn paheal(c: &Config, site: Site, body: &str) -> Result<(Vec<Slide>, usize), String> {
+    let explicit = site == Site::Paheal;
+    // Another Shimmie may give its addresses from its own root (/_images/…).
+    let base = crate::net::web_url(site.url());
+    let full = |u: &str| base.as_ref().and_then(|b| b.join(u).ok()).map(String::from);
     let body = xml_entities(body);
     let doc = roxmltree::Document::parse(&body).map_err(|_| "the answer was not XML".to_string())?;
     let posts: Vec<_> = doc.descendants().filter(|n| n.has_tag_name("post")).collect();
@@ -595,14 +689,14 @@ fn paheal(c: &Config, body: &str) -> Result<(Vec<Slide>, usize), String> {
             let number = |name: &str| field(name).and_then(|n| n.parse().ok()).unwrap_or(0);
             let ending = field("file_name")?.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).filter(|e| (1..=4).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()))?;
             let tags = field("tags").unwrap_or("").to_lowercase();
-            let kind = c.accepts(&format!("x.{ending}"), Some("e"), &tags, None)?;
-            let file = format!("{}?{ending}", field("file_url")?);
+            let kind = c.accepts(&format!("x.{ending}"), explicit.then_some("e"), &tags, None)?;
+            let file = format!("{}?{ending}", full(field("file_url")?)?);
             let id = field("id")?;
             Some(Slide {
-                explicit: true,
-                site_id: Site::Paheal.id().into(),
-                viewable_website_post_url: format!("{}/post/view/{id}", Site::Paheal.url()),
-                preview_file_url: field("preview_url").unwrap_or(&file).into(),
+                explicit,
+                site_id: site.id().into(),
+                viewable_website_post_url: format!("{}/post/view/{id}", site.url()),
+                preview_file_url: field("preview_url").and_then(full).unwrap_or_else(|| file.clone()),
                 width: number("width"),
                 height: number("height"),
                 date: iso_date(&format!("{} +0000", field("date").unwrap_or(""))),
@@ -781,8 +875,8 @@ fn e621(c: &Config, post: &Value) -> Option<Slide> {
     })
 }
 
-fn danbooru(c: &Config, post: &Value) -> Option<Slide> {
-    let base = Site::Danbooru.url();
+fn danbooru(c: &Config, site: Site, post: &Value) -> Option<Slide> {
+    let base = site.url();
     let file = absolute(base, str_of(post, "file_url")?);
     let preview = absolute(base, str_of(post, "preview_file_url").unwrap_or(&file));
     let tags = str_of(post, "tag_string").unwrap_or("").to_string();
@@ -797,7 +891,7 @@ fn danbooru(c: &Config, post: &Value) -> Option<Slide> {
         explicit: post.get("rating").and_then(Value::as_str).is_some_and(|r| r.starts_with('e')),
         // Danbooru's "s" is sensitive, not safe.
         safe: post.get("rating").and_then(Value::as_str) == Some("g"),
-        site_id: "DANB".into(),
+        site_id: site.id().into(),
         viewable_website_post_url: format!("{base}/posts/{}", id_text(&id)),
         preview_file_url: preview,
         sample_file_url: str_of(post, "large_file_url").map(|u| absolute(base, u)),
@@ -1159,6 +1253,35 @@ mod tests {
         assert_eq!((n, s.width, s.score, s.tags.as_str(), s.safe), (2, 5279, 4, "general sfw", true));
         assert_eq!((s.preview_file_url.as_str(), s.date.as_str()), ("https://th.wallhaven.cc/orig/gw/gwvld7.jpg", "2026-11-29T16:30:26.000Z"));
         assert_eq!(parse(&Config { safe: true, ..config() }, Site::Wallhaven, body).unwrap().0.len(), 1);
+    }
+
+    #[test]
+    fn sites_of_your_own() {
+        assert_eq!(custom_address(" https://Booru.example.org:8080/gallery/?x=1 "), Some(("https://booru.example.org:8080/gallery".into(), "booru.example.org:8080/gallery".into())));
+        assert_eq!(custom_address("ftp://x.org"), None);
+        let list: Vec<Value> = serde_json::from_str(r#"[{"url":"https://konachan.net/","engine":"moebooru"},{"url":"https://konachan.net","engine":"danbooru"},
+            {"url":"https://g.example.org","engine":"gelbooru"},{"url":"https://d.example.org","engine":"danbooru"},{"url":"x","engine":"danbooru"},{"url":"https://s.example.org","engine":"no such"}]"#).unwrap();
+        set_custom(&list);
+        let site = Site::from_id("custom:konachan.net").unwrap();
+        assert_eq!((site.kind(), site.name(), site.url(), site.beta()), (Site::Konachan, "konachan.net", "https://konachan.net", Some("betaCustomSites")));
+        assert_eq!(Site::all().iter().filter(|s| matches!(s, Site::Custom(_))).count(), 3);
+        assert_eq!(Site::all().last(), Some(&Site::Local));
+        let cursor = |site| Cursor::new(site);
+        let keyed = Config { gelbooru_user: "me".into(), gelbooru_key: "secret".into(), ..config() };
+        assert_eq!(request_url(&keyed, &cursor(site), "sky").unwrap(), "https://konachan.net/post.json?tags=sky&page=1&limit=100");
+        // Another site's keys never go to one of your own.
+        let gelbooru = Site::from_id("custom:g.example.org").unwrap();
+        assert_eq!(request_url(&keyed, &cursor(gelbooru), "sky").unwrap(), "https://g.example.org/index.php?page=dapi&s=post&q=index&tags=sky&pid=0&limit=100");
+        let danbooru = Site::from_id("custom:d.example.org").unwrap();
+        let body = r#"[{"id":5,"rating":"g","file_url":"/data/a.png","tag_string":"a","md5":"m"}]"#;
+        let s = &parse(&config(), danbooru, body).unwrap().0[0];
+        assert_eq!((s.site_id.as_str(), s.file_url.as_str(), s.viewable_website_post_url.as_str()), ("custom:d.example.org", "https://d.example.org/data/a.png", "https://d.example.org/posts/5"));
+        // A Shimmie: addresses from its root, no rating (the filter lets it through), not explicit.
+        set_custom(&serde_json::from_str::<Vec<Value>>(r#"[{"url":"https://sh.example.org/gallery","engine":"shimmie"}]"#).unwrap());
+        let shimmie = Site::from_id("custom:sh.example.org/gallery").unwrap();
+        let body = "<posts><post id='6605' file_name='boned.jpg' file_url='/gallery/_images/2e/6605.jpg' preview_url='/gallery/_thumbs/2e/thumb.jpg' rating='?' tags='a'/></posts>";
+        let s = &parse(&Config { safe: true, ..config() }, shimmie, body).unwrap().0[0];
+        assert_eq!((s.file_url.as_str(), s.preview_file_url.as_str(), s.explicit), ("https://sh.example.org/gallery/_images/2e/6605.jpg?jpg", "https://sh.example.org/gallery/_thumbs/2e/thumb.jpg", false));
     }
 
     #[test]
