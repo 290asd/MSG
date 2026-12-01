@@ -16,6 +16,8 @@ const POOL_GAP: f32 = 14.0;
 /// The space between the mosaic's pictures.
 const THUMB_GAP: f32 = 6.0;
 const TILE_RADIUS: u8 = 8;
+/// Beta (29): the height of the artist page's head over its mosaic.
+const ARTIST_HEAD: f32 = 96.0;
 
 /// Settings › Beta: what is being tried out (CLAUDE.md, "Tiekartta ja beta"). Each one is off until turned on, and
 /// they are grouped like the settings, in the settings' order: (group, key, label).
@@ -28,6 +30,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Search", "betaSeen", "Seen posts and a history: what was looked at in the slideshow is dimmed in mosaics, and History in the side bar"),
     ("Search", "betaPrivate", "Private: no search history and nothing kept in the disk cache while this is on"),
     ("Search", "betaSimilar", "Similar posts in a post's links (e621)"),
+    ("Search", "betaArtistPage", "An artist's page: their newest or best posts, their own sites and Follow (the artist's name on a picture, or Artist in a post's links)"),
     ("Filtering", "betaPuryfi", "Censored pictures: PuryFi, the browser extension, censors each picture before MSG shows it (each picture goes to PuryFi in your browser)"),
     ("Filtering", "betaBlurExplicit","Blur explicit posts in mosaics until the pointer is over them"),
     ("Filtering", "betaBlacklistLines", "Blacklist as on e621: a line hides a post when all of it matches, with -tag, ~tag, rating:, type: and score:"),
@@ -1285,7 +1288,7 @@ impl App {
         });
         // The mosaic reads the list again when it is next opened.
         if let Some(tags) = remove {
-            self.toggle_follow(&tags);
+            self.toggle_follow(&tags, None);
         }
         if let Some(tags) = pause {
             self.toggle_pause(&tags);
@@ -1386,8 +1389,15 @@ impl App {
         self.zoom_mosaic(ui);
         let favorites = self.mode == Mode::Favorites;
         let rect = ui.available_rect_before_wrap();
+        // Beta (29): the artist page's head goes over its mosaic.
+        let head = if self.artist_page().is_some() { ARTIST_HEAD } else { 0.0 };
+        let head_at = |top: f32| egui::Rect::from_min_size(egui::pos2(rect.left(), top + TOP_INSET), Vec2::new(rect.width() - theme::S2, head));
         let ratios: Vec<f32> = self.list().iter().map(|x| if x.width > 0 && x.height > 0 { x.height as f32 / x.width as f32 } else { self.ratios.get(&x.preview_file_url).copied().unwrap_or(1.0) }).collect();
         if ratios.is_empty() {
+            if let Some((text, site)) = self.artist_head(ui, head_at(rect.top())) {
+                self.start_search_on(&text, Some(site));
+                return;
+            }
             let text = if favorites {
                 "No favorites to show."
             } else if self.search.as_ref().is_some_and(|s| s.loading) {
@@ -1396,7 +1406,7 @@ impl App {
                 let target = self.number("readingThumbWidth") as f32;
                 let shapes: Vec<f32> = SHAPES.iter().cycle().take(200).copied().collect();
                 let (cells, _, _) = masonry(&shapes, rect.width() - theme::S2, target);
-                for cell in cells.iter().map(|c| c.translate(rect.min.to_vec2())).filter(|c| c.intersects(rect)) {
+                for cell in cells.iter().map(|c| c.translate(rect.min.to_vec2() + Vec2::new(0.0, head))).filter(|c| c.intersects(rect)) {
                     silhouette(ui, cell, false, 1.0);
                 }
                 return;
@@ -1425,20 +1435,28 @@ impl App {
                 dates
             })
         });
-        let (cells, headers, total, column) = match &dates {
+        let (mut cells, mut headers, mut total, column) = match &dates {
             Some(dates) => rows_in_sections(&ratios, &dates.0, rect.width() - theme::S2, target),
             None => {
                 let (cells, total, column) = masonry(&ratios, rect.width() - theme::S2, target);
                 (cells, vec![], total, column)
             }
         };
+        if head > 0.0 {
+            cells.iter_mut().for_each(|c| *c = c.translate(Vec2::new(0.0, head)));
+            headers.iter_mut().for_each(|(at, _)| at.y += head);
+            total += head;
+        }
         // Wide columns get the sites' larger samples, as their thumbnails are about 150 px.
         let big = column * ui.ctx().pixels_per_point() > 200.0;
-        let (mut go, mut near_end, mut fave, mut artist_search) = (None, false, None, None);
+        let (mut go, mut near_end, mut fave, mut artist_search, mut resort) = (None, false, None, None, None);
         egui::ScrollArea::vertical().id_salt(("mosaic", self.mode as usize, generation)).auto_shrink(false).show_viewport(ui, |ui, viewport| {
             ui.set_height(total);
             near_end = viewport.bottom() + rect.height() >= total;
             let origin = ui.max_rect().min.to_vec2();
+            if head > 0.0 && viewport.top() < TOP_INSET + head {
+                resort = self.artist_head(ui, head_at(ui.max_rect().top()));
+            }
             if std::mem::take(&mut self.mosaic_seek) {
                 // The post the slideshow was on comes up about a third of the way down the window.
                 if let Some(cell) = cells.get(self.idx()) {
@@ -1514,7 +1532,7 @@ impl App {
                 let gone = slide.deleted && show_deleted;
                 // A gif or video under the pointer moves in its tile (after a moment, so a pass over the mosaic loads nothing).
                 let motion = (hovered && (video || gif)).then(|| super::downloads::display_url(&self.copies, &slide.file_url));
-                let artist = if hovered { artist_of(slide) } else { None };
+                let artist = if hovered { artist_of(slide).map(|a| (a, slide.site_id.clone())) } else { None };
                 if hovered && super::favorites::lacks_tag_groups(slide) {
                     hovered_post = Some(slide.clone());
                 }
@@ -1585,9 +1603,9 @@ impl App {
                     if theme::overlay_button(ui, corner, id.with("heart"), theme::heart_text(faved), theme::heart_font(faved, 15.0), if faved { t.accent } else { egui::Color32::WHITE }, tip).clicked() {
                         fave = Some(self.list()[n].clone());
                     }
-                    if let Some(name) = artist {
+                    if let Some((name, site)) = artist {
                         if theme::overlay_chip(ui, tile, id.with("artist"), &name.replace('_', " ")).clicked() {
-                            artist_search = Some(name);
+                            artist_search = Some((name, site));
                         }
                     }
                 }
@@ -1608,13 +1626,60 @@ impl App {
         if let Some(slide) = fave {
             self.toggle_favorite_of(slide);
         }
-        if let Some(name) = artist_search {
-            self.start_search(&name);
+        if let Some((text, site)) = resort {
+            self.start_search_on(&text, Some(site));
+        } else if let Some((name, site)) = artist_search {
+            match Site::from_id(&site).filter(|_| self.flag("betaArtistPage")) {
+                Some(site) => self.open_artist(&name, site),
+                None => self.start_search(&name),
+            }
         } else if let Some(n) = go {
             self.show_mosaic = false;
             self.playing = false;
             self.set_idx(n);
         }
+    }
+
+    /// Beta (29): the artist page's head over its mosaic: the name and site, newest or best, Follow (on that site), and
+    /// the artist's own pages, one a site (a click opens it in the browser). Returns the search to change to (newest or
+    /// best), which the mosaic starts once its tiles are drawn.
+    fn artist_head(&mut self, ui: &mut egui::Ui, rect: egui::Rect) -> Option<(String, Site)> {
+        let page = self.artist_page().cloned()?;
+        let t = tok(ui.ctx());
+        let best = self.search.as_ref().is_some_and(|s| s.text != page.name);
+        let following = super::session::following(&self.store).iter().any(|(tags, _, _)| *tags == page.name);
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+        ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+        ui.add_space(theme::S2);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(page.name.replace('_', " ")).font(theme::semibold(26.0)).color(t.text));
+            ui.label(RichText::new(page.site.name()).font(theme::medium(13.0)).color(t.muted));
+        });
+        ui.add_space(theme::S1);
+        let (mut sort, mut follow, mut open) = (None, false, None);
+        ui.horizontal(|ui| {
+            sort = theme::segmented(ui, &[(icon::HISTORY, "Newest"), (icon::HOT, "Best")], best as usize).filter(|n| (*n == 1) != best);
+            let word = if following { "Following" } else { "Follow" };
+            let button = theme::button(ui, (theme::glyph(if following { icon::FOLLOWING } else { icon::FOLLOW }, 14.0), word));
+            follow = button.on_hover_text(format!("The reading list shows the newest posts of what you follow (on {}).", page.site.name())).clicked();
+            let mut hosts: Vec<String> = vec![];
+            for url in &page.links {
+                let Some(host) = super::net::web_url(url).and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string())) else { continue };
+                if !hosts.contains(&host) {
+                    if theme::chip(ui, &host, false).on_hover_text(url).clicked() {
+                        open = Some(url.clone());
+                    }
+                    hosts.push(host);
+                }
+            }
+        });
+        if follow {
+            self.toggle_follow(&page.name, Some(page.site));
+        }
+        if let Some(url) = open {
+            let _ = open::that(&url);
+        }
+        sort.map(|n| (if n == 1 { super::app::best_of(&page.name) } else { page.name.clone() }, page.site))
     }
 
     /// Beta (130): the mosaic on the other screen, following the slideshow: the picture on the screen has a frame and

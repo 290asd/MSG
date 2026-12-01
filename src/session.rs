@@ -106,6 +106,28 @@ pub enum Msg {
     /// A pasted list checked on e621: the names to follow (renamed ones by their new name), those e621 doesn't
     /// know, and why it couldn't be asked.
     Follow { names: Vec<String>, unknown: Vec<String>, error: Option<String> },
+    /// An artist's own pages, as their site lists them (beta 29).
+    ArtistLinks { name: String, links: Vec<String> },
+}
+
+/// Beta (29): the artist's own pages, as e621 and Danbooru list them: the active ones, web addresses only.
+pub fn artist_links(engine: &Engine, tx: Sender<Msg>, site: Site, name: String) {
+    if !matches!(site, Site::E621 | Site::Danbooru) || engine.store.flag("offlineMode") {
+        return;
+    }
+    let url = format!("{}/artists.json?search%5Bname%5D={}&only=name,urls", site.url(), urlencoding::encode(&name));
+    let engine = engine.clone();
+    engine.rt.clone().spawn(async move {
+        let links = net::get_text(&engine.client, &engine.store, &url).await.map(|body| parse_artist_links(&body)).unwrap_or_default();
+        let _ = tx.send(Msg::ArtistLinks { name, links });
+        engine.wake();
+    });
+}
+
+fn parse_artist_links(body: &str) -> Vec<String> {
+    let list: Value = serde_json::from_str(body).unwrap_or_default();
+    let urls = list[0]["urls"].as_array().into_iter().flatten().filter(|u| u["is_active"] != false).filter_map(|u| u["url"].as_str());
+    urls.filter(|u| net::web_url(u).is_some()).map(String::from).collect()
 }
 
 /// Beta (18): the names in a pasted list, each once: one a line, or separated by commas or spaces; an exported
@@ -747,6 +769,13 @@ pub fn parse_pool(body: &str) -> Option<Pool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_artists_own_pages() {
+        let body = r#"[{"name":"x","urls":[{"url":"https://www.patreon.com/x","is_active":true},{"url":"https://gone.example/x","is_active":false},{"url":"x.example"}]}]"#;
+        assert_eq!(parse_artist_links(body), ["https://www.patreon.com/x"]);
+        assert!(parse_artist_links("[]").is_empty() && parse_artist_links("<html>").is_empty());
+    }
 
     fn slide(md5: &str, date: &str, score: i64) -> Slide {
         Slide { md5: md5.into(), date: date.into(), score, ..Default::default() }

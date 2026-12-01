@@ -29,6 +29,8 @@ const BEHIND: usize = 3;
 const SKIP_RUN: u32 = 20;
 /// The drawer's "Similar posts" link (beta), which asks e621 first instead of searching.
 const SIMILAR: &str = "msg:similar";
+/// A drawer link to the artist page of the name after it (beta 29).
+const ARTIST: &str = "msg:artist:";
 /// How long a removal from the favorites waits for the second press.
 const UNFAVE_WAIT: Duration = Duration::from_secs(4);
 /// How long (seconds) the player stays after the pointer stops.
@@ -300,6 +302,19 @@ pub struct SecondScreen {
     pub followed: Option<(usize, u64, usize)>,
 }
 
+/// Beta (29): the artist whose page is open (their search on their site), and their own pages once the site tells.
+#[derive(Clone)]
+pub struct ArtistPage {
+    pub site: Site,
+    pub name: String,
+    pub links: Vec<String>,
+}
+
+/// The artist page's best posts: the same search, best first.
+pub fn best_of(name: &str) -> String {
+    format!("{name} order:score")
+}
+
 /// Beta (32): the ways a picture comes in (Settings › Beta). The user kept these two of the seven tried.
 pub const TRANSITIONS: [(&str, &str); 2] = [("fade", "Fade"), ("slide", "Slide")];
 
@@ -390,6 +405,8 @@ pub struct App {
     presenting: Option<bool>,
     /// Beta (130): the mosaic on another screen.
     pub second: SecondScreen,
+    /// Beta (29): the artist page last opened.
+    artist: Option<ArtistPage>,
     /// Beta (131): PuryFi's state as last seen.
     puryfi_seen: super::puryfi::Status,
     /// Beta (55, 56): what has been looked at in the slideshow, when it was last changed (it is written now and then),
@@ -548,6 +565,7 @@ impl App {
             saver: None,
             presenting: None,
             second: SecondScreen::default(),
+            artist: None,
             puryfi_seen: super::puryfi::Status::Off,
             viewed: super::viewed::Viewed::load(),
             viewed_changed: None,
@@ -1134,6 +1152,24 @@ impl App {
         self.start_search_on(text, None);
     }
 
+    /// Beta (29): the artist's page: their posts on the site of the post they were found on, newest first, under a
+    /// head with their name, newest or best, Follow and their own pages (settings_ui::artist_head).
+    pub fn open_artist(&mut self, name: &str, site: Site) {
+        if self.artist.as_ref().is_none_or(|a| a.name != name || a.site != site) {
+            self.artist = Some(ArtistPage { site, name: name.into(), links: vec![] });
+            session::artist_links(&self.engine, self.tx.clone(), site, name.into());
+        }
+        self.start_search_on(name, Some(site));
+        // The head is on the mosaic.
+        self.show_mosaic = true;
+    }
+
+    /// Beta (29): the artist page, when the search on the screen is one.
+    pub fn artist_page(&self) -> Option<&ArtistPage> {
+        let search = self.search.as_ref().filter(|_| self.mode == Mode::Slideshow && !self.reading_list && self.flag("betaArtistPage"))?;
+        self.artist.as_ref().filter(|a| search.only == Some(a.site) && (search.text == a.name || search.text == best_of(&a.name)))
+    }
+
     /// With `only` the search reads that site, whatever is ticked, and stays out of the history (a post's family).
     pub fn start_search_on(&mut self, text: &str, only: Option<Site>) {
         self.mode = Mode::Slideshow;
@@ -1360,8 +1396,9 @@ impl App {
         true
     }
 
-    /// Follows the search (on the ticked sites), or stops following it; what is unfollowed isn't followed automatically again.
-    pub fn toggle_follow(&mut self, tags: &str) {
+    /// Follows the search (on the ticked sites, or `only` that one), or stops following it; what is unfollowed isn't
+    /// followed automatically again.
+    pub fn toggle_follow(&mut self, tags: &str, only: Option<Site>) {
         self.home_kept = None;
         let mut list: Vec<Value> = self.store.get("readingList").and_then(|v| v.as_array().cloned()).unwrap_or_default();
         let mut ignored: Vec<Value> = self.store.get("readingListIgnored").and_then(|v| v.as_array().cloned()).unwrap_or_default();
@@ -1369,7 +1406,7 @@ impl App {
         list.retain(|e| e["tags"].as_str() != Some(tags));
         ignored.retain(|t| t.as_str() != Some(tags));
         if list.len() == before {
-            let sites: Vec<&str> = session::ticked_sites(&self.store).iter().map(|s| s.id()).collect();
+            let sites: Vec<&str> = only.map_or_else(|| session::ticked_sites(&self.store), |s| vec![s]).iter().map(|s| s.id()).collect();
             list.push(json!({"tags": tags, "sites": sites}));
         } else {
             ignored.push(json!(tags));
@@ -1475,6 +1512,11 @@ impl App {
                 Msg::PoolCounts(counts) => self.pool_counts.extend(counts),
                 Msg::Notes { key, notes } => {
                     self.notes.insert(key, notes);
+                }
+                Msg::ArtistLinks { name, links } => {
+                    if let Some(artist) = self.artist.as_mut().filter(|a| a.name == name) {
+                        artist.links = links;
+                    }
                 }
                 Msg::Deleted { checked, deleted } => {
                     let count = self.fav.set_deleted(&checked, &deleted);
@@ -2236,11 +2278,14 @@ impl App {
                 self.save_pool(pool.0, pool.1, pool.2, cover);
             }
         } else if let Some(tags) = self.search.as_ref().map(|s| s.text.clone()).filter(|t| !t.is_empty() && !self.reading_list && !t.starts_with(HOT_QUERY) && t != HISTORY) {
-            let following = session::following(&self.store).iter().any(|(t, _, _)| *t == tags);
-            let word = if self.compact(ui) { "" } else if following { "Following" } else { "Follow" };
-            let text = (theme::glyph(if following { icon::FOLLOWING } else { icon::FOLLOW }, 14.0), word);
-            if theme::button(ui, text).on_hover_text("The reading list shows the newest posts of what you follow.").clicked() {
-                self.toggle_follow(&tags);
+            // The artist page (beta 29) has a Follow of its own.
+            if self.artist_page().is_none() {
+                let following = session::following(&self.store).iter().any(|(t, _, _)| *t == tags);
+                let word = if self.compact(ui) { "" } else if following { "Following" } else { "Follow" };
+                let text = (theme::glyph(if following { icon::FOLLOWING } else { icon::FOLLOW }, 14.0), word);
+                if theme::button(ui, text).on_hover_text("The reading list shows the newest posts of what you follow.").clicked() {
+                    self.toggle_follow(&tags, None);
+                }
             }
         }
         if self.flag("searchSortMenu") {
@@ -2978,6 +3023,9 @@ impl App {
         if self.flag("betaSimilar") && slide.site_id == "E621" {
             links.push((icon::MOSAIC, "Similar posts".into(), SIMILAR.into(), true));
         }
+        if let Some(name) = super::settings_ui::artist_of(slide).filter(|_| self.flag("betaArtistPage")) {
+            links.push((icon::PALETTE, format!("Artist: {}", name.replace('_', " ")), format!("{ARTIST}{name}"), true));
+        }
         for url in &slide.sources {
             let host = super::net::web_url(url).and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string()));
             links.push((icon::SITES, host.unwrap_or_else(|| url.clone()), url.clone(), false));
@@ -3045,6 +3093,11 @@ impl App {
         }
         match link {
             Some((search, true)) if search == SIMILAR => session::similar(&self.engine, self.tx.clone(), slide.id.as_u64().unwrap_or_default()),
+            Some((search, true)) if search.starts_with(ARTIST) => {
+                if let Some(site) = Site::from_id(&slide.site_id) {
+                    self.open_artist(&search[ARTIST.len()..], site);
+                }
+            }
             Some((search, true)) => self.start_search_on(&search, Site::from_id(&slide.site_id)),
             Some((url, false)) if super::net::web_url(&url).is_some() => {
                 let _ = open::that(&url);
@@ -3760,6 +3813,17 @@ impl App {
                 _ if action == "similar" => {
                     if let Some(id) = self.current().and_then(|s| s.id.as_u64()) {
                         session::similar(&self.engine, self.tx.clone(), id);
+                    }
+                }
+                // The artist page of the slide on the screen (beta 29), and its best posts.
+                _ if action == "artist" => {
+                    if let Some((name, site)) = self.current().and_then(|s| Some((super::settings_ui::artist_of(&s)?, Site::from_id(&s.site_id)?))) {
+                        self.open_artist(&name, site);
+                    }
+                }
+                _ if action == "artistBest" => {
+                    if let Some(page) = self.artist.clone() {
+                        self.start_search_on(&best_of(&page.name), Some(page.site));
                     }
                 }
                 _ if action == "next" => self.move_by(1),
