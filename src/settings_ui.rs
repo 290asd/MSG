@@ -39,7 +39,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Slideshow", "betaLongImages", "Long pictures (comic strips, webtoons) fitted to the width and gone down while they are shown, for longer"),
     ("Slideshow", "betaNotes", "Notes and translations over the picture (e621, Danbooru): the pointer over a box shows its text"),
     ("Slideshow", "betaScreensaver", "A screensaver: MSG.scr shows your favorites while the computer rests"),
-    ("Slideshow", "betaSecondScreen", "Two screens: the mosaic in a window of its own on the other screen, following the slideshow (a click there shows that picture)"),
+    ("Slideshow", "betaSecondScreen", "Two screens: the slideshow in a window of its own on the other screen, and the mosaic here follows it row by row (a click shows that picture there)"),
     ("Slideshow", "betaWallpaper", "The picture as your desktop's wallpaper (B, or the side panel's button), and a random favorite there every so often"),
     ("Slideshow", "betaPresent","Presenting (F5): only posts their sites rated safe, in fullscreen with nothing over them; only ← → and Space work until F5 again"),
     ("Slideshow", "betaFitModes", "Ways to fit the picture: fill, width, height, own size, not larger (F and the side panel's button go through them)"),
@@ -1640,8 +1640,11 @@ impl App {
                 dates
             })
         });
+        // Beta (130): following the slideshow in its own window, in rows, so that it goes on the way text is read.
+        let two = self.two_screens();
         let (mut cells, mut headers, mut total, column) = match &dates {
             Some(dates) => rows_in_sections(&ratios, &dates.0, rect.width() - theme::S2, target),
+            None if two => rows_in_sections(&ratios, &[], rect.width() - theme::S2, target),
             None => {
                 let (cells, total, column) = masonry(&ratios, rect.width() - theme::S2, target);
                 (cells, vec![], total, column)
@@ -1662,14 +1665,26 @@ impl App {
             if head > 0.0 && viewport.top() < TOP_INSET + head {
                 resort = self.artist_head(ui, head_at(ui.max_rect().top()));
             }
+            // The post the slideshow is on, about a third of the way down the window.
+            let third = |cell: &egui::Rect| egui::Rect::from_min_size(egui::pos2(cell.left(), cell.center().y - rect.height() / 3.0), Vec2::new(1.0, 1.0)).translate(origin);
             if std::mem::take(&mut self.mosaic_seek) {
-                // The post the slideshow was on comes up about a third of the way down the window.
+                // Back from the slideshow.
                 if let Some(cell) = cells.get(self.idx()) {
-                    let top = egui::Rect::from_min_size(egui::pos2(cell.left(), cell.center().y - rect.height() / 3.0), Vec2::new(1.0, 1.0));
-                    ui.scroll_to_rect_animation(top.translate(origin), Some(egui::Align::Min), egui::style::ScrollAnimation::none());
+                    ui.scroll_to_rect_animation(third(cell), Some(egui::Align::Min), egui::style::ScrollAnimation::none());
                     let now = ui.input(|i| i.time);
                     let idx = self.idx();
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("mosaic flash"), (idx, now)));
+                }
+            }
+            // Beta (130): when the slideshow in its own window moves on out of sight, the mosaic goes after it, unless
+            // it was scrolled away from the one before.
+            if two {
+                let here = (self.mode as usize, generation, self.idx());
+                let before = self.second.followed.replace(here);
+                let looking = before.filter(|b| (b.0, b.1) == (here.0, here.1)).is_none_or(|b| cells.get(b.2).is_some_and(|c| c.intersects(viewport)));
+                let sight = viewport.with_min_y(viewport.top() + TOP_INSET);
+                if let Some(cell) = cells.get(here.2).filter(|c| before != Some(here) && looking && !sight.contains_rect(**c)) {
+                    ui.scroll_to_rect(third(cell), Some(egui::Align::Min));
                 }
             }
             // The post the slideshow was on flashes twice, so the eye finds where it was.
@@ -1821,6 +1836,10 @@ impl App {
                     self.copy_picture(&self.list()[n].clone());
                 }
             }
+            // Beta (130): the slideshow's picture has a frame, over its neighbours.
+            if let Some(cell) = cells.get(self.idx()).filter(|c| two && c.intersects(viewport)) {
+                ui.painter().rect_stroke(cell.translate(origin).expand(3.0), TILE_RADIUS + 3, egui::Stroke::new(4.0, t.accent), egui::StrokeKind::Outside);
+            }
             self.hovered_post = hovered_post;
             self.hover_motion = hover_motion;
         });
@@ -1839,8 +1858,11 @@ impl App {
                 None => self.start_search(&name),
             }
         } else if let Some(n) = go {
-            self.show_mosaic = false;
-            self.playing = false;
+            // Beta (130): with the slideshow in its own window the picture shows there, and the mosaic stays.
+            if !two {
+                self.show_mosaic = false;
+                self.playing = false;
+            }
             self.set_idx(n);
         }
     }
@@ -1885,50 +1907,6 @@ impl App {
             let _ = open::that(&url);
         }
         sort.map(|n| (if n == 1 { super::app::best_of(&page.name) } else { page.name.clone() }, page.site))
-    }
-
-    /// Beta (130): the mosaic on the other screen, following the slideshow: the picture on the screen has a frame and
-    /// comes into view whenever it changes, and a click shows another one.
-    pub fn follow_mosaic(&mut self, ui: &mut egui::Ui) {
-        let rect = ui.available_rect_before_wrap();
-        let t = tok(ui.ctx());
-        let ratios: Vec<f32> = self.list().iter().map(|x| if x.width > 0 && x.height > 0 { x.height as f32 / x.width as f32 } else { self.ratios.get(&x.preview_file_url).copied().unwrap_or(1.0) }).collect();
-        if ratios.is_empty() {
-            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "No posts.", egui::FontId::proportional(16.0), t.text2);
-            return;
-        }
-        // No toolbar over this one: the columns start near the top, with room at the sides.
-        let (cells, total, column) = masonry(&ratios, rect.width() - 2.0 * theme::S3, self.number("readingThumbWidth") as f32);
-        let shift = Vec2::new(theme::S3, theme::S3 - TOP_INSET);
-        let big = column * ui.ctx().pixels_per_point() > 200.0;
-        let generation = if self.mode == Mode::Favorites { self.fav_view } else { self.search.as_ref().map_or(0, |s| s.generation) };
-        let now = (self.mode as usize, generation, self.idx());
-        let seek = self.second.followed != Some(now);
-        self.second.followed = Some(now);
-        let mut go = None;
-        egui::ScrollArea::vertical().id_salt(("second screen", now.0, now.1)).auto_shrink(false).show_viewport(ui, |ui, viewport| {
-            ui.set_height(total + shift.y);
-            let origin = ui.max_rect().min.to_vec2() + shift;
-            if let Some(cell) = cells.get(now.2).filter(|_| seek) {
-                ui.scroll_to_rect(cell.translate(origin), Some(egui::Align::Center));
-            }
-            for (n, cell) in cells.iter().enumerate().filter(|(_, c)| c.translate(shift).intersects(viewport)) {
-                let tile = cell.translate(origin);
-                let slide = &self.list()[n];
-                let video = slide.media_type == MediaType::Video;
-                let url = slide.sample_file_url.clone().filter(|u| big && !video && !u.is_empty()).unwrap_or_else(|| slide.preview_file_url.clone());
-                if self.tile(ui, tile, ui.id().with(("second", n)), &url).clicked() {
-                    go = Some(n);
-                }
-                if n == now.2 {
-                    ui.painter().rect_stroke(tile.expand(3.0), TILE_RADIUS + 3, egui::Stroke::new(4.0, t.accent), egui::StrokeKind::Outside);
-                }
-            }
-        });
-        if let Some(n) = go {
-            self.show_mosaic = false;
-            self.set_idx(n);
-        }
     }
 
     /// The picture size and the number of posts, floating at the mosaic's corner.

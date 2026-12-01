@@ -66,7 +66,8 @@ struct Level {
 }
 
 static PROGRAMS: OnceLock<Option<Programs>> = OnceLock::new();
-static CHAIN: Mutex<Vec<Level>> = Mutex::new(Vec::new());
+/// The levels of each window's size, the one used last first: with two screens (beta 130) there are two windows.
+static CHAINS: Mutex<Vec<Vec<Level>>> = Mutex::new(Vec::new());
 
 /// How a surface looks: its corners, what lies over the blur, and how many halvings the blur goes through.
 #[derive(Clone, Copy)]
@@ -87,15 +88,21 @@ unsafe fn compile(gl: &glow::Context) -> Option<Programs> {
     }
 }
 
-unsafe fn fit_chain(gl: &glow::Context, chain: &mut Vec<Level>, w: i32, h: i32) {
-    if chain.first().is_some_and(|l| (l.w, l.h) == ((w / 2).max(1), (h / 2).max(1))) {
+/// The levels for a window `w` × `h` pixels big come first. Two sizes are kept; a third (a window resized) takes the
+/// place of the one used longest ago.
+unsafe fn fit_chain(gl: &glow::Context, chains: &mut Vec<Vec<Level>>, w: i32, h: i32) {
+    if let Some(i) = chains.iter().position(|c| c.first().is_some_and(|l| (l.w, l.h) == ((w / 2).max(1), (h / 2).max(1)))) {
+        let chain = chains.remove(i);
+        chains.insert(0, chain);
         return;
     }
+    chains.insert(0, Vec::new());
     unsafe {
-        for level in chain.drain(..) {
+        for level in chains.drain(2.min(chains.len())..).flatten() {
             gl.delete_framebuffer(level.fbo);
             gl.delete_texture(level.texture);
         }
+        let chain = &mut chains[0];
         for i in 1..=LEVELS as i32 {
             let (lw, lh) = ((w >> i).max(1), (h >> i).max(1));
             let Ok(texture) = gl.create_texture() else { return };
@@ -146,10 +153,11 @@ pub fn frost(ctx: &egui::Context, rect: Rect, look: Look, opacity: f32) -> Shape
         let rect = info.viewport;
         let [sw, sh] = info.screen_size_px.map(|v| v as i32);
         let ppp = info.pixels_per_point;
-        let mut chain = CHAIN.lock().unwrap();
+        let mut chains = CHAINS.lock().unwrap();
         unsafe {
             let window = u32::try_from(gl.get_parameter_i32(glow::FRAMEBUFFER_BINDING)).ok().and_then(NonZeroU32::new).map(glow::NativeFramebuffer);
-            fit_chain(gl, &mut chain, sw, sh);
+            fit_chain(gl, &mut chains, sw, sh);
+            let chain = &chains[0];
             if chain.len() < LEVELS {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, window);
                 return;

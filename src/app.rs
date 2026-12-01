@@ -293,8 +293,8 @@ impl Default for OnScreen {
     }
 }
 
-/// Beta (130): the mosaic's window on another screen: whether it was put there yet, whether it was closed (until the
-/// switch is turned on again), and the list and slide it showed last (a new one is brought into view).
+/// Beta (130): the slideshow's window on another screen: whether it was put there yet, whether it was closed (until
+/// the switch is turned on again), and the list and slide the mosaic here followed last.
 #[derive(Default)]
 pub struct SecondScreen {
     pub placed: bool,
@@ -801,14 +801,30 @@ impl App {
         }
     }
 
-    /// Beta (130): the mosaic in a window of its own that follows the slideshow, on another screen in fullscreen
-    /// when there is one. The slideshow's keys work in it too.
+    /// Beta (130): the slideshow has a window of its own (on another screen when there is one), and this one keeps
+    /// the pages: where it would show the slideshow, it shows the mosaic, which follows it.
+    pub fn two_screens(&self) -> bool {
+        self.flag("betaSecondScreen") && !self.second.closed && self.saver.is_none() && !self.locked && self.presenting.is_none() && !self.onboarding
+    }
+
+    /// With two screens (beta 130) this window has the mosaic in place of the slideshow.
+    fn keep_mosaic(&mut self) {
+        if self.two_screens() && !self.covered() && self.current_ref().is_some() {
+            self.show_mosaic = true;
+        }
+    }
+
+    /// Beta (130): the slideshow in a window of its own, on another screen in fullscreen when there is one. The
+    /// slideshow's keys work in it too.
     fn second_screen(&mut self, ctx: &egui::Context) {
-        const TITLE: &str = "MSG mosaic";
-        if !self.flag("betaSecondScreen") || self.saver.is_some() || self.second.closed || self.locked {
+        const TITLE: &str = "MSG slideshow";
+        if !self.two_screens() {
+            // Opened again (after presenting, say), it goes onto the other screen again.
+            self.second.placed = false;
             return;
         }
-        let builder = egui::ViewportBuilder::default().with_title(TITLE).with_inner_size([960.0, 720.0]).with_min_inner_size([320.0, 240.0]);
+        // It opens without taking the keys from this window, though going fullscreen on the other screen takes them.
+        let builder = egui::ViewportBuilder::default().with_title(TITLE).with_inner_size([960.0, 720.0]).with_min_inner_size([320.0, 240.0]).with_active(false);
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(TITLE), builder, |ui, _| {
             let ctx = ui.ctx().clone();
             if ctx.input(|i| i.viewport().close_requested()) {
@@ -825,8 +841,28 @@ impl App {
                 }
             }
             self.handle_keys(&ctx);
-            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(tok(&ctx).base)).show(ui, |ui| self.follow_mosaic(ui));
+            let area = ctx.content_rect();
+            self.ambient(ui, area);
+            if self.current_ref().is_none() {
+                ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, "The slideshow shows here.", egui::FontId::proportional(18.0), tok(&ctx).text2);
+                return;
+            }
+            self.slideshow(ui);
         });
+    }
+
+    /// The slideshow: the picture, the player over it, the info line and the drawer.
+    fn slideshow(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        if self.show_tags {
+            egui::Panel::right("pinned drawer").exact_size(DRAWER_SPACE).resizable(false).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |_| {});
+        }
+        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.viewer(ui));
+        self.player(&ctx);
+        if self.flag("betaInfoLine") {
+            self.info_line(&ctx);
+        }
+        self.drawer(&ctx);
     }
 
     /// Beta (131): when PuryFi is back to censor, what failed meanwhile is tried again; while it isn't there, a
@@ -1110,7 +1146,7 @@ impl App {
 
     /// e621's tag categories for the slide on the screen and the mosaic tile under the pointer, once each.
     fn ask_tag_groups(&mut self) {
-        let shown = if self.covered() { None } else { self.current_ref() };
+        let shown = if self.out_of_sight() { None } else { self.current_ref() };
         let wanted: Vec<Slide> = shown
             .into_iter()
             .chain(self.hovered_post.as_ref())
@@ -1132,14 +1168,20 @@ impl App {
         self.list().get(self.idx())
     }
 
-    /// A page is over the slideshow: no clock, no video, no downloads for it, and no keys that act on its slide.
+    /// A page is over the slideshow in this window.
     pub fn covered(&self) -> bool {
         self.show_pools || self.show_settings || self.show_mosaic
     }
 
+    /// The slideshow is nowhere to be seen (a page is over it, and it has no window of its own: beta 130): no clock,
+    /// no video, no downloads for it, and no keys that act on its slide.
+    pub fn out_of_sight(&self) -> bool {
+        self.covered() && !self.two_screens()
+    }
+
     /// The picture on the screen is zoomed in: the wheel and two fingers move it instead of the slides.
     fn zoomed(&self) -> bool {
-        self.zoom.z > 1.0 && !self.covered() && self.current_ref().is_some_and(|s| self.copies_or(&s.file_url) == self.zoom.url)
+        self.zoom.z > 1.0 && !self.out_of_sight() && self.current_ref().is_some_and(|s| self.copies_or(&s.file_url) == self.zoom.url)
     }
 
     /// The mosaic is the page on top.
@@ -2021,14 +2063,14 @@ impl App {
             return;
         }
         match action {
-            // On the mosaic Space and Enter start the slideshow.
-            "playPause" if self.on_mosaic() => {
+            // On the mosaic Space and Enter start the slideshow (in its own window, beta 130, they play and pause it).
+            "playPause" if self.on_mosaic() && !self.two_screens() => {
                 if !self.list().is_empty() {
                     self.start_slideshow();
                 }
             }
             // Under a page there is no slide for these to act on.
-            "previous" | "next" | "back10" | "forward10" | "playPause" | "autoFit" | "openSource" | "download" | "favorite" | "toggleTags" if self.covered() => {}
+            "previous" | "next" | "back10" | "forward10" | "playPause" | "autoFit" | "openSource" | "download" | "favorite" | "toggleTags" if self.out_of_sight() => {}
             "previous" => self.move_by(-1),
             "next" => self.move_by(1),
             "back10" => self.move_by(-10),
@@ -2086,18 +2128,18 @@ impl App {
             }
             "panic" => self.panic(ctx),
             // Beta: shuffling (also on the mosaic), the tempo, the post's link and its file.
-            "shuffle" if !self.covered() || self.on_mosaic() => self.shuffle(),
-            "slower" | "faster" if !self.covered() => self.change_tempo(action == "slower"),
-            "copyLink" if !self.covered() => self.copy_link(ctx),
-            "showInFolder" if !self.covered() => self.show_in_folder(),
+            "shuffle" if !self.out_of_sight() || self.on_mosaic() => self.shuffle(),
+            "slower" | "faster" if !self.out_of_sight() => self.change_tempo(action == "slower"),
+            "copyLink" if !self.out_of_sight() => self.copy_link(ctx),
+            "showInFolder" if !self.out_of_sight() => self.show_in_folder(),
             "present" => self.present(ctx),
             "palette" => self.palette = if self.palette.is_some() { None } else { Some(Palette::default()) },
-            "wallpaper" if !self.covered() => self.set_wallpaper(),
-            "voteUp" if !self.covered() => self.vote(1),
-            "voteDown" if !self.covered() => self.vote(-1),
+            "wallpaper" if !self.out_of_sight() => self.set_wallpaper(),
+            "voteUp" if !self.out_of_sight() => self.vote(1),
+            "voteDown" if !self.out_of_sight() => self.vote(-1),
             "openHistory" => self.open_history(),
-            "unfave" if !self.covered() => self.unfave_now(),
-            "undoUnfave" if !self.covered() => self.undo_unfave(),
+            "unfave" if !self.out_of_sight() => self.unfave_now(),
+            "undoUnfave" if !self.out_of_sight() => self.undo_unfave(),
             // Esc: the screen before; with none left, out of fullscreen.
             "back"
                 if !self.go_back() && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) => {
@@ -2113,7 +2155,9 @@ impl App {
             return;
         }
         let (events, wants_text) = (ctx.input(|i| i.events.clone()), ctx.egui_wants_keyboard_input());
-        let mouse = !self.covered();
+        // The wheel and the mouse's buttons act on the slide where it is on top: in its own window always (beta 130).
+        let main = ctx.viewport_id() == egui::ViewportId::ROOT;
+        let mouse = !self.covered() || !main;
         let mut pressed = self.hotkeys.pressed(&events, wants_text, mouse);
         if self.flag("betaKeyCombos") {
             hotkeys::moving_last(&mut pressed);
@@ -2130,7 +2174,7 @@ impl App {
         for event in &events {
             // Mouse back as in a browser, unless the user bound it to something.
             if let egui::Event::PointerButton { button: egui::PointerButton::Extra1, pressed: true, modifiers, .. } = event {
-                if !modifiers.any() && !self.hotkeys.map.values().any(|c| c.contains(&203)) {
+                if main && !modifiers.any() && !self.hotkeys.map.values().any(|c| c.contains(&203)) {
                     self.act(ctx, "back");
                 }
             }
@@ -2139,6 +2183,8 @@ impl App {
                     // An open menu closes by itself on this press.
                     // A drawer swiped out goes back in first.
                     egui::Key::Escape if self.drawer_swiped => self.drawer_swiped = false,
+                    // Beta (130): in the slideshow's own window Esc only leaves fullscreen; going back is this window's.
+                    egui::Key::Escape if !main => ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false)),
                     egui::Key::Escape if !egui::Popup::is_any_open(ctx) && !self.search_list_open() => self.act(ctx, "back"),
                     egui::Key::Enter if !wants_text && !modifiers.any() => self.act(ctx, "playPause"),
                     _ if !wants_text && !modifiers.any() && self.mode == Mode::Slideshow => {
@@ -2236,7 +2282,7 @@ impl App {
             _ => {}
         }
         // A page over the slideshow: the video stops and the slide's clock starts over afterwards.
-        let current = if self.covered() { None } else { self.current() };
+        let current = if self.out_of_sight() { None } else { self.current() };
         let wanted = current.as_ref().filter(|s| s.media_type == MediaType::Video).map(|s| self.copies_or(&s.file_url));
         // Only while the mosaic is the page on top; it asks again on every frame it is drawn.
         let preview = self.preview_video.take().filter(|_| self.show_mosaic && !self.show_settings && !self.show_pools);
@@ -2265,7 +2311,7 @@ impl App {
             self.shown_at = Some(Instant::now());
         }
         // Beta (55, 56): looked at for a second in the slideshow (not a private session's, not the screensaver's).
-        if self.flag("betaSeen") && !self.covered() && !self.flag("betaPrivate") && self.saver.is_none() && self.noted.as_ref() != Some(&slide.key()) {
+        if self.flag("betaSeen") && !self.out_of_sight() && !self.flag("betaPrivate") && self.saver.is_none() && self.noted.as_ref() != Some(&slide.key()) {
             match self.shown_at.map(|at| at.elapsed()) {
                 Some(shown) if shown >= Duration::from_secs(1) => {
                     self.noted = Some(slide.key());
@@ -2359,7 +2405,7 @@ impl App {
 
     fn preload(&mut self) {
         // What is under a page waits: the mosaic asks for its own pictures, and these would hold them up.
-        if self.covered() {
+        if self.out_of_sight() {
             return;
         }
         let i = self.idx();
@@ -2684,10 +2730,12 @@ impl App {
         ui.painter().rect_filled(rect, 0.0, t.base);
         ui.painter().circle_filled(egui::pos2(rect.right() - rect.width() * 0.2, rect.top()), rect.height() * 0.45, t.accent.gamma_multiply(0.16));
         ui.painter().circle_filled(egui::pos2(rect.left() + rect.width() * 0.15, rect.bottom()), rect.height() * 0.4, t.lavender.gamma_multiply(0.10));
-        // Under the settings and the pools the last one stays.
-        if !self.show_settings && !self.show_pools {
+        // Under the settings and the pools the last one stays. With two screens (beta 130) both windows have the
+        // slideshow's picture, so that they don't take turns.
+        let two = self.two_screens();
+        if two || !self.show_settings && !self.show_pools {
             // On the mosaic its first picture (on the saved searches the first cover), in the slideshow the one showing.
-            let shown = if self.show_mosaic { self.list().first() } else { self.current_ref().or(self.covers.get(&self.first_cover)) };
+            let shown = if self.show_mosaic && !two { self.list().first() } else { self.current_ref().or(self.covers.get(&self.first_cover)) };
             if let Some(url) = shown.map(|s| media::thumb(&self.copies_or(&s.preview_file_url))) {
                 self.media.request(&self.engine, &url);
                 if url != self.ambient.0 && matches!(self.media.get(&url), Some(State::Ready(_))) {
@@ -3938,7 +3986,7 @@ impl App {
             return;
         }
         if any && self.swipe.x == 0.0 {
-            let over_thumbs = ctx.pointer_hover_pos().is_some_and(|p| self.player_rect.contains(p));
+            let over_thumbs = slideshow && ctx.pointer_hover_pos().is_some_and(|p| self.player_rect.contains(p));
             if dx <= 0.0 || over_thumbs || self.back.is_empty() {
                 self.swipe.spent = true;
                 return;
@@ -4264,6 +4312,7 @@ fn category_color(category: &str, t: &theme::Tokens) -> Color32 {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.keep_mosaic();
         // Whatever changed the screen last frame (a button, a hotkey, a search) is noted here, before Esc is read.
         let now = self.screen();
         if now != self.here {
@@ -4361,6 +4410,7 @@ impl eframe::App for App {
             return;
         }
         // The pages have the rail, and a toolbar over them (settings over pools over the mosaic; Back returns there).
+        self.keep_mosaic();
         if self.bare() {
             ctx.set_cursor_icon(egui::CursorIcon::None);
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.viewer(ui));
@@ -4382,15 +4432,7 @@ impl eframe::App for App {
                 self.toolbar(&ctx);
             }
         } else {
-            if self.show_tags {
-                egui::Panel::right("pinned drawer").exact_size(DRAWER_SPACE).resizable(false).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |_| {});
-            }
-            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.viewer(ui));
-            self.player(&ctx);
-            if self.flag("betaInfoLine") {
-                self.info_line(&ctx);
-            }
-            self.drawer(&ctx);
+            self.slideshow(ui);
         }
         self.shift_page(&ctx, page_from);
         self.cross_fade(&ctx);
