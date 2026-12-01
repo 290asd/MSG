@@ -253,7 +253,7 @@ impl Store {
 }
 
 /// The API and access keys and the backups' own key: left out of the backups.
-pub const SECRETS: [&str; 7] = ["e621ApiKey", "derpibooruApiKey", "tantabusApiKey", "gelbApiKey", "rule34ApiKey", "hydrusKey", "backupKey"];
+pub const SECRETS: [&str; 8] = ["e621ApiKey", "derpibooruApiKey", "tantabusApiKey", "gelbApiKey", "rule34ApiKey", "hydrusKey", "backupKey", "pinLock"];
 
 /// The end of an encrypted backup file's name.
 pub const ENCRYPTED: &str = ".enc";

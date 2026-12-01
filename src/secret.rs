@@ -42,17 +42,42 @@ fn dpapi(input: &[u8], seal: bool) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(hex: &str) -> Option<Vec<u8>> {
+    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect()
+}
+
 /// The sealed form of `text`, or the text itself if sealing fails.
 pub fn seal(text: &str) -> String {
-    dpapi(text.as_bytes(), true).map_or_else(|| text.to_string(), |bytes| PREFIX.to_string() + &bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())
+    dpapi(text.as_bytes(), true).map_or_else(|| text.to_string(), |bytes| PREFIX.to_string() + &hex(&bytes))
 }
 
 /// The text of a sealed value (anything else as it is); empty when this user can't open it (another computer or
 /// account), so the key just looks unset.
 pub fn open(value: &str) -> String {
     let Some(hex) = value.strip_prefix(PREFIX) else { return value.to_string() };
-    let bytes: Option<Vec<u8>> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect();
-    bytes.and_then(|b| dpapi(&b, false)).and_then(|b| String::from_utf8(b).ok()).unwrap_or_default()
+    unhex(hex).and_then(|b| dpapi(&b, false)).and_then(|b| String::from_utf8(b).ok()).unwrap_or_default()
+}
+
+/// Beta (115): PBKDF2-HMAC-SHA256 rounds for the PIN, so a copied settings.json doesn't give it away at once.
+const PIN_ROUNDS: std::num::NonZeroU32 = std::num::NonZeroU32::new(100_000).unwrap();
+
+/// Beta (115): the PIN as settings.json keeps it (`pinLock`): "pbkdf2:<salt>:<hash>", in hex.
+pub fn pin_hash(pin: &str) -> String {
+    let mut salt = [0; 16];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut salt).expect("the system's random numbers");
+    let mut hash = [0; 32];
+    ring::pbkdf2::derive(ring::pbkdf2::PBKDF2_HMAC_SHA256, PIN_ROUNDS, &salt, pin.as_bytes(), &mut hash);
+    format!("pbkdf2:{}:{}", hex(&salt), hex(&hash))
+}
+
+pub fn pin_matches(pin: &str, saved: &str) -> bool {
+    let mut parts = saved.split(':');
+    let (Some("pbkdf2"), Some(Some(salt)), Some(Some(hash))) = (parts.next(), parts.next().map(unhex), parts.next().map(unhex)) else { return false };
+    ring::pbkdf2::verify(ring::pbkdf2::PBKDF2_HMAC_SHA256, PIN_ROUNDS, &salt, pin.as_bytes(), &hash).is_ok()
 }
 
 /// The backups' own encryption (`backupEncrypt`): AES-128-GCM with a key the user writes down. A file starts with
@@ -121,6 +146,14 @@ mod tests {
         assert_eq!(super::decrypt(&key, &file).as_deref(), Some(&b"{\"favorites\":1}"[..]));
         assert_eq!(super::decrypt(&super::new_key(), &file), None);
         assert_eq!(super::parse_key("A1B2-XYZ"), None);
+    }
+
+    #[test]
+    fn a_pin_matches_only_itself() {
+        let saved = super::pin_hash("2468");
+        assert!(saved.starts_with("pbkdf2:") && !saved.contains("2468") && saved != super::pin_hash("2468"));
+        assert!(super::pin_matches("2468", &saved));
+        assert!(!super::pin_matches("2469", &saved) && !super::pin_matches("2468", "") && !super::pin_matches("2468", "pbkdf2:zz:00"));
     }
 
     #[test]

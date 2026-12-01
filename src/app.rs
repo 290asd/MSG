@@ -461,6 +461,8 @@ pub struct App {
     pub show_settings: bool,
     /// The welcome page of the first start, over everything until it is closed.
     pub onboarding: bool,
+    /// Beta (115): the PIN is asked before anything is shown.
+    pub locked: bool,
     pub tab: Tab,
     pub show_pools: bool,
     /// The mosaic page over the slideshow, and whether `search` is the reading list's.
@@ -607,6 +609,7 @@ impl App {
             show_controls: true,
             show_settings: false,
             onboarding,
+            locked: false,
             tab: Tab::Appearance,
             show_pools: false,
             show_mosaic: false,
@@ -689,6 +692,7 @@ impl App {
         app.apply_favorite_order();
         app.rebuild_favorites();
         app.refresh_copies();
+        app.locked = app.pin_set();
         // Beta (122): the screensaver only shows; MSG itself may be open, so none of the start's work is done.
         if saver {
             media::SAVER.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -736,6 +740,10 @@ impl App {
     /// nothing over them.
     fn start_saver(&mut self) {
         self.saver = Some((Instant::now(), None));
+        // Beta (115): behind the PIN the screensaver shows nothing.
+        if self.locked {
+            return;
+        }
         if self.fav.items.is_empty() {
             self.open_reading();
         } else {
@@ -778,7 +786,7 @@ impl App {
     /// when there is one. The slideshow's keys work in it too.
     fn second_screen(&mut self, ctx: &egui::Context) {
         const TITLE: &str = "MSG mosaic";
-        if !self.flag("betaSecondScreen") || self.saver.is_some() || self.second.closed {
+        if !self.flag("betaSecondScreen") || self.saver.is_some() || self.second.closed || self.locked {
             return;
         }
         let builder = egui::ViewportBuilder::default().with_title(TITLE).with_inner_size([960.0, 720.0]).with_min_inner_size([320.0, 240.0]);
@@ -818,6 +826,20 @@ impl App {
             Status::Off => {}
         }
         self.puryfi_seen = now;
+    }
+
+    /// Beta (115): a PIN is asked when MSG starts.
+    pub fn pin_set(&self) -> bool {
+        self.flag("betaPinLock") && !self.text("pinLock").is_empty()
+    }
+
+    /// Beta (115): the PIN typed on the lock page; the right one opens MSG.
+    pub fn try_pin(&mut self, pin: &str) -> bool {
+        let right = super::secret::pin_matches(pin, &self.text("pinLock"));
+        if right {
+            self.locked = false;
+        }
+        right
     }
 
     /// Nothing over the picture, not even the pages when the list is empty: the screensaver and presenting.
@@ -3935,6 +3957,11 @@ impl App {
                         session::similar(&self.engine, self.tx.clone(), id);
                     }
                 }
+                // The PIN typed on the lock page (beta 115).
+                Some(("pin", pin)) => {
+                    let right = self.try_pin(pin);
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("pin entry").with("wrong"), !right));
+                }
                 // The command palette with these words typed (+ for a space), and its picked row run (beta 120).
                 Some(("palette", text)) => self.palette = Some(Palette { text: text.replace('+', " "), ..Default::default() }),
                 _ if action == "paletteEnter" => {
@@ -4091,6 +4118,19 @@ impl eframe::App for App {
         self.media.poll(&ctx);
         self.watch_puryfi();
         self.handle_messages();
+        // Beta (115): only the PIN until it is typed: no pictures, no keys, no slideshow. The screensaver is only dark.
+        if self.locked {
+            if self.saver.is_some() {
+                self.saver_input(&ctx);
+                ctx.set_cursor_icon(egui::CursorIcon::None);
+                egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |_| {});
+            } else {
+                egui::CentralPanel::default().frame(egui::Frame::NONE.fill(tok(&ctx).base)).show(ui, |ui| self.lock_page(ui));
+            }
+            self.test_hook(&ctx);
+            self.test_script(&ctx);
+            return;
+        }
         // The screensaver's keys only end it (beta 122).
         if self.saver.is_some() {
             self.saver_input(&ctx);

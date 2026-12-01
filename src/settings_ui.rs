@@ -50,6 +50,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Sites & accounts", "betaPhilomena", "Furbooru, Manebooru and Ponybooru among the sites (Philomena sites like Derpibooru)"),
     ("Sites & accounts", "betaWallhaven", "Wallhaven among the sites: wallpapers, safe and sketchy ones (its search gives no tags, so the blacklist sees only the category)"),
     ("Sites & accounts", "betaPaheal", "Rule34.paheal among the sites (it has no ratings or scores, so all of it counts as explicit)"),
+    ("Sites & accounts", "betaPinLock", "PIN lock: MSG asks for a PIN when it starts, before it shows anything"),
     ("Sites & accounts", "betaProxy", "A proxy (HTTP) for everything MSG fetches, videos too, but not for this computer or your home network"),
     ("Sites & accounts", "betaMirrors","Other addresses for sites (mirrors), for a site that can't be reached at its own"),
     ("Sites & accounts", "betaE926", "e621 as e926: its safe-only twin, with the same accounts and favorites"),
@@ -294,6 +295,38 @@ impl App {
                 ui.add_space(theme::S6);
             });
         });
+    }
+
+    /// Beta (115): the PIN asked when MSG starts, before anything else is shown. Enter or Unlock tries it.
+    pub fn lock_page(&mut self, ui: &mut egui::Ui) {
+        let t = tok(ui.ctx());
+        let id = egui::Id::new("pin entry");
+        let mut pin: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
+        let wrong = ui.ctx().data(|d| d.get_temp::<bool>(id.with("wrong"))).unwrap_or(false);
+        let mut tried = false;
+        ui.vertical_centered(|ui| {
+            ui.add_space((ui.available_height() / 2.0 - 190.0).max(theme::S6));
+            let (logo, _) = ui.allocate_exact_size(Vec2::new(144.0, 96.0), egui::Sense::hover());
+            logo::paint(ui.painter(), logo, logo::BEST, t);
+            ui.add_space(theme::S3);
+            ui.label(RichText::new("MSG is locked").font(theme::semibold(22.0)));
+            ui.add_space(theme::S3);
+            let field = ui.add(egui::TextEdit::singleline(&mut pin).password(true).hint_text("PIN").font(theme::medium(18.0)).desired_width(200.0).horizontal_align(egui::Align::Center));
+            tried = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            field.request_focus();
+            ui.add_space(theme::S2);
+            tried |= theme::button(ui, "Unlock").clicked();
+            if wrong {
+                ui.add_space(theme::S2);
+                ui.label(RichText::new("That isn't the PIN.").color(t.accent));
+            }
+        });
+        if tried {
+            let right = self.try_pin(&pin);
+            pin.clear();
+            ui.ctx().data_mut(|d| d.insert_temp(id.with("wrong"), !right));
+        }
+        ui.ctx().data_mut(|d| d.insert_temp(id, pin));
     }
 
     /// The settings as a page that fills the window: the sections on glass at the left, the chosen one beside them.
@@ -1069,6 +1102,26 @@ impl App {
                     self.set("downloadTemplate", json!(text));
                 }
                 theme::note(ui, "Words: {artist} {site} {id} {md5} {name} (the file's own) {ext} {date} {pool}. A / makes a folder.");
+            }
+            // Beta (115): the PIN is kept only as a salted hash (store::SECRETS: out of backups, sealed with the keys).
+            "betaPinLock" if on => {
+                let set = !self.text("pinLock").is_empty();
+                let id = egui::Id::new("new pin");
+                let mut pin: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
+                let label = if set { "A PIN is set; a new one takes its place" } else { "PIN (at least 4 characters)" };
+                theme::row(ui, label, |ui| {
+                    if set && theme::button(ui, "Remove").clicked() {
+                        self.set("pinLock", json!(""));
+                    }
+                    if ui.add_enabled_ui(pin.chars().count() >= 4, |ui| theme::button(ui, "Set")).inner.clicked() {
+                        self.set("pinLock", json!(super::secret::pin_hash(&pin)));
+                        pin.clear();
+                        self.notice("PIN set: MSG asks for it the next time it starts.");
+                    }
+                    ui.add(egui::TextEdit::singleline(&mut pin).password(true).desired_width(140.0));
+                });
+                ui.ctx().data_mut(|d| d.insert_temp(id, pin));
+                theme::note(ui, "It keeps others from opening MSG on this computer; it doesn't encrypt your favorites or settings. A forgotten PIN: turn this off in settings.json (betaPinLock) or remove pinLock there. With the lock, the screensaver shows nothing.");
             }
             // Beta (103).
             "betaProxy" if on => {
