@@ -112,6 +112,47 @@ pub enum Msg {
     Sets(Vec<Value>),
 }
 
+/// Beta (23): the reading list's first page now, read as the front page reads it: each post's time and the followed
+/// search it came from. It waits for the answers, so it runs on a thread of its own.
+pub fn reading_list_now(engine: &Engine) -> Vec<(i64, String)> {
+    let entries = reading_list(&engine.store);
+    if entries.is_empty() {
+        return vec![];
+    }
+    let mut search = Search::many(0, &entries, &engine.store);
+    let (tx, rx) = std::sync::mpsc::channel();
+    search.load_more(engine, tx);
+    let mut found = vec![];
+    while let Ok(Msg::Batch(batch)) = rx.recv() {
+        found.extend(batch.slides.iter().map(|s| (s.timestamp(), batch.owners.get(&s.key()).cloned().unwrap_or_default())));
+        if batch.done {
+            break;
+        }
+    }
+    found
+}
+
+/// Beta (23): the notification's words for the posts newer than `seen`: how many, and the followed searches they
+/// came from (the first three by name). None when there are none.
+pub fn new_posts_text(found: &[(i64, String)], seen: i64) -> Option<(String, String)> {
+    let new: Vec<&(i64, String)> = found.iter().filter(|(time, _)| *time > seen).collect();
+    if new.is_empty() {
+        return None;
+    }
+    let mut names: Vec<String> = Vec::new();
+    for (_, owner) in &new {
+        let name = owner.replace('_', " ");
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let shown = names.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+    let rest = names.len().saturating_sub(3);
+    let from = if rest > 0 { format!("{shown} and {rest} more") } else { shown };
+    let title = if new.len() == 1 { "1 new post".to_string() } else { format!("{} new posts", new.len()) };
+    Some((title, from))
+}
+
 /// Beta (83): the e621 sets of `login` (the public ones; with the API key, the private ones too), as cards for the
 /// pools page: `{id, name, count, set: true}`.
 pub fn e621_sets(engine: &Engine, tx: Sender<Msg>, login: String) {
@@ -834,6 +875,14 @@ pub fn parse_pool(body: &str) -> Option<Pool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_posts_are_counted_with_their_followed_searches() {
+        let found = vec![(10, "a_b".to_string()), (20, "c".into()), (30, "a_b".into()), (40, "d".into()), (50, "e".into()), (5, "f".into())];
+        assert_eq!(new_posts_text(&found, 15), Some(("4 new posts".to_string(), "c, a b, d and 1 more".to_string())));
+        assert_eq!(new_posts_text(&found, 45), Some(("1 new post".to_string(), "e".to_string())));
+        assert_eq!(new_posts_text(&found, 50), None);
+    }
 
     #[test]
     fn an_artists_own_pages() {

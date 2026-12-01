@@ -23,6 +23,7 @@ mod sites;
 mod slide;
 mod theme;
 mod tick;
+mod tray;
 mod update;
 mod video;
 mod viewed;

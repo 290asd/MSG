@@ -26,6 +26,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Home", "betaFollowImport", "Follow many at once: paste a list of artists or tags (Home › Following)"),
     ("Home", "betaHotDays", "Hottest of earlier days, weeks …: ◀ and ▶ by the Hottest switch"),
     ("Home", "betaFollowTools", "Following: find, sort A–Z, and pause a followed search (kept on the list, but not read)"),
+    ("Home", "betaTray", "New posts as Windows notifications, and MSG's icon in the notification area: minimized, MSG waits there"),
     ("Home", "betaThrowback", "Throwback: the front page mosaic starts with favorites posted on this day in earlier years, or one old favorite"),
     ("Search", "betaSeen", "Seen posts and a history: what was looked at in the slideshow is dimmed in mosaics, and History in the side bar"),
     ("Search", "betaPrivate", "Private: no search history and nothing kept in the disk cache while this is on"),
@@ -1106,6 +1107,29 @@ impl App {
                     self.set("downloadTemplate", json!(text));
                 }
                 theme::note(ui, "Words: {artist} {site} {id} {md5} {name} (the file's own) {ext} {date} {pool}. A / makes a folder.");
+            }
+            // Beta (23): the icon and the background reading start and stop with the switch.
+            "betaTray" => {
+                if changed {
+                    if on {
+                        self.start_tray();
+                    } else {
+                        super::tray::stop();
+                    }
+                }
+                if !on {
+                    return;
+                }
+                let mut minutes = self.number("notifyMinutes");
+                if theme::row(ui, "Look for new posts every (minutes)", |ui| ui.add(egui::DragValue::new(&mut minutes).range(5.0..=1440.0)).changed()) {
+                    self.set("notifyMinutes", json!(minutes.round()));
+                }
+                theme::row(ui, "The reading list now", |ui| {
+                    if theme::button(ui, "Look now").clicked() {
+                        self.check_new_posts();
+                    }
+                });
+                theme::note(ui, "While MSG runs, the reading list is read in the background; posts newer than the newest one seen before are told in a notification, unless MSG is in front. A click on it shows the reading list. Closing the window still closes MSG.");
             }
             // Beta (98): the sites added, and a new one by its address and engine.
             "betaCustomSites" if on => {

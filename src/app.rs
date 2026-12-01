@@ -710,6 +710,9 @@ impl App {
         if app.flag("betaGamepad") {
             super::gamepad::start(app.engine.wake.clone());
         }
+        if app.flag("betaTray") {
+            app.start_tray();
+        }
         let (limit, max_age) = (media::disk_limit(&app.store), media::disk_max_age(&app.store));
         std::thread::spawn(move || media::trim_disk_cache(limit, max_age));
         app.downloader.schedule(Duration::from_secs(15));
@@ -834,6 +837,27 @@ impl App {
             Status::Off => {}
         }
         self.puryfi_seen = now;
+    }
+
+    /// Beta (23): MSG's icon in the notification area and the reading list read in the background.
+    pub fn start_tray(&self) {
+        if let Some(window) = self.window {
+            super::tray::start(window, self.engine.wake.clone());
+        }
+        super::tray::watch(self.engine.clone());
+    }
+
+    /// Beta (23): the reading list read now, its result as a notice (and a notification, whether MSG is in front or not).
+    pub fn check_new_posts(&self) {
+        let (engine, tx) = (self.engine.clone(), self.tx.clone());
+        std::thread::spawn(move || {
+            let text = match super::tray::check(&engine, true) {
+                Some((title, from)) => format!("{title} in the reading list, from {from}."),
+                None => "Nothing new in the reading list since the last look.".into(),
+            };
+            let _ = tx.send(Msg::Notice(text));
+            engine.wake();
+        });
     }
 
     /// Beta (115): a PIN is asked when MSG starts.
@@ -3966,6 +3990,8 @@ impl App {
                         session::similar(&self.engine, self.tx.clone(), id);
                     }
                 }
+                // The reading list read now for new posts (beta 23).
+                _ if action == "notifyNow" => self.check_new_posts(),
                 // The PIN typed on the lock page (beta 115).
                 Some(("pin", pin)) => {
                     let right = self.try_pin(pin);
@@ -4127,6 +4153,14 @@ impl eframe::App for App {
         self.media.poll(&ctx);
         self.watch_puryfi();
         self.handle_messages();
+        // Beta (23): notifications only while MSG isn't in front (minimized, it goes to the notification area: tray.rs);
+        // a click on a notification shows the reading list.
+        if self.flag("betaTray") && self.saver.is_none() {
+            super::tray::set_focused(ctx.input(|i| i.focused && i.viewport().minimized != Some(true)));
+            if super::tray::take_open_home() {
+                self.open_reading();
+            }
+        }
         // Beta (115): only the PIN until it is typed: no pictures, no keys, no slideshow. The screensaver is only dark.
         if self.locked {
             if self.saver.is_some() {
@@ -4255,6 +4289,7 @@ impl eframe::App for App {
             player.shutdown(gl);
         }
         media::clear_video_files();
+        super::tray::stop();
         self.store.flush();
         if self.viewed_changed.is_some() {
             self.viewed.save();
