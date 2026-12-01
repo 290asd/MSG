@@ -50,6 +50,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Sites & accounts", "betaPhilomena", "Furbooru, Manebooru and Ponybooru among the sites (Philomena sites like Derpibooru)"),
     ("Sites & accounts", "betaWallhaven", "Wallhaven among the sites: wallpapers, safe and sketchy ones (its search gives no tags, so the blacklist sees only the category)"),
     ("Sites & accounts", "betaPaheal", "Rule34.paheal among the sites (it has no ratings or scores, so all of it counts as explicit)"),
+    ("Sites & accounts", "betaInkbunny", "Inkbunny among the sites, as a guest (its search gives no keywords, so the blacklist sees only the artist and the kind)"),
     ("Sites & accounts", "betaCustomSites", "Sites of your own: any Danbooru, Moebooru, Gelbooru 0.2, Philomena or Shimmie booru by its address"),
     ("Sites & accounts", "betaPinLock", "PIN lock: MSG asks for a PIN when it starts, before it shows anything"),
     ("Sites & accounts", "betaProxy", "A proxy (HTTP) for everything MSG fetches, videos too, but not for this computer or your home network"),

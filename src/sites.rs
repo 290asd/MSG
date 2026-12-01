@@ -27,6 +27,8 @@ pub enum Site {
     Wallhaven,
     // Beta (99): Rule34.paheal (Shimmie).
     Paheal,
+    // Beta (101): an art site with an API, asked with a guest session.
+    Inkbunny,
     /// Beta (98): a site added in the settings (`customSites`), by its place in that list.
     Custom(u8),
 }
@@ -91,8 +93,8 @@ pub fn custom_address(text: &str) -> Option<(String, String)> {
 }
 
 impl Site {
-    pub const ALL: [Site; 17] = [
-        Site::Danbooru, Site::Derpibooru, Site::E621, Site::Furbooru, Site::Gelbooru, Site::Konachan, Site::Manebooru, Site::Ponybooru,
+    pub const ALL: [Site; 18] = [
+        Site::Danbooru, Site::Derpibooru, Site::E621, Site::Furbooru, Site::Gelbooru, Site::Inkbunny, Site::Konachan, Site::Manebooru, Site::Ponybooru,
         Site::Rule34, Site::Paheal, Site::Safebooru, Site::Tantabus, Site::Wallhaven, Site::Xbooru, Site::Yandere, Site::Hydrus, Site::Local,
     ];
 
@@ -124,6 +126,7 @@ impl Site {
             Site::Furbooru | Site::Manebooru | Site::Ponybooru => Some("betaPhilomena"),
             Site::Wallhaven => Some("betaWallhaven"),
             Site::Paheal => Some("betaPaheal"),
+            Site::Inkbunny => Some("betaInkbunny"),
             Site::Custom(_) => Some("betaCustomSites"),
             _ => None,
         }
@@ -149,6 +152,7 @@ impl Site {
             Site::Ponybooru => "PONY",
             Site::Wallhaven => "WALL",
             Site::Paheal => "PAHE",
+            Site::Inkbunny => "INKB",
             Site::Custom(n) => custom(n).map_or("", |c| c.id),
         }
     }
@@ -176,6 +180,7 @@ impl Site {
             Site::Ponybooru => "Ponybooru",
             Site::Wallhaven => "Wallhaven",
             Site::Paheal => "Rule34.paheal",
+            Site::Inkbunny => "Inkbunny",
             Site::Custom(n) => custom(n).map_or("", |c| c.name),
         }
     }
@@ -197,6 +202,7 @@ impl Site {
             Site::Ponybooru => "https://ponybooru.org",
             Site::Wallhaven => "https://wallhaven.cc",
             Site::Paheal => "https://rule34.paheal.net",
+            Site::Inkbunny => "https://inkbunny.net",
             Site::Custom(n) => custom(n).map_or("", |c| c.url),
             // Hydrus's address is in the settings (hydrus::base).
             Site::Hydrus | Site::Local => "",
@@ -458,6 +464,8 @@ const RULE34_TERMS: &[(&str, &str)] = &[
     ("order:score", "sort:score"), ("order:score_asc", "sort:score_asc"), ("order:score_desc", "sort:score_desc"),
     ("sort:-upload", ""),
 ];
+// Inkbunny's search is words only: the ratings are the session's, and it has no sorting of these.
+const INKBUNNY_TERMS: &[(&str, &str)] = &[(r"rating:\S*", ""), (r"(?:sort|order):\S*", "")];
 // Rule34.paheal has no ratings (a rating: word is a tag nothing has), and all of it counts as explicit.
 const PAHEAL_TERMS: &[(&str, &str)] = &[
     (r"rating:e\S*", ""), ("sort:id", "order:id"), ("sort:id_asc", "order:id_asc"), ("sort:id_desc", "order:id_desc"),
@@ -473,6 +481,7 @@ pub fn site_query(site: Site, text: &str) -> String {
         // Another Shimmie may have ratings.
         Site::Paheal if site == Site::Paheal => PAHEAL_TERMS,
         Site::Paheal => DANBOORU_TERMS,
+        Site::Inkbunny => INKBUNNY_TERMS,
         Site::Hydrus | Site::Local | Site::Wallhaven | Site::Custom(_) => &[],
     };
     let mut query = hot_query(site, text.trim());
@@ -556,8 +565,8 @@ pub fn tag_suggestions_url(site: Site, word: &str) -> Option<String> {
         Site::Safebooru | Site::Xbooru => format!("{base}/autocomplete.php?q={w}"),
         Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => format!("{base}/api/v1/json/search/tags?q={w}*&per_page=10"),
         Site::Paheal => format!("{base}/api/internal/autocomplete?s={w}"),
-        // Wallhaven has no tag list to ask.
-        Site::Hydrus | Site::Local | Site::Wallhaven | Site::Custom(_) => return None,
+        // Wallhaven has no tag list to ask; Inkbunny's search has no tags.
+        Site::Hydrus | Site::Local | Site::Wallhaven | Site::Inkbunny | Site::Custom(_) => return None,
     })
 }
 
@@ -639,9 +648,19 @@ pub fn request_url(c: &Config, cursor: &Cursor, search: &str) -> Option<String> 
         // Safe and sketchy (nsfw needs an API key); the rating filter takes what isn't wanted.
         Site::Wallhaven => format!("{base}/api/v1/search?q={query}&page={page}&purity=110&sorting=date_added&order=desc"),
         Site::Paheal => format!("{base}/api/danbooru/find_posts?tags={query}&page={page}&limit={limit}"),
-        Site::Hydrus | Site::Local | Site::Custom(_) => return None,
+        // Inkbunny needs its session first (session::fetch_page, inkbunny_url).
+        Site::Hydrus | Site::Local | Site::Inkbunny | Site::Custom(_) => return None,
     })
 }
+
+/// Beta (101): a page of Inkbunny's search with the guest session `sid`: the words among the keywords, newest first.
+pub fn inkbunny_url(sid: &str, search: &str, page: usize) -> String {
+    let text = enc(&site_query(Site::Inkbunny, search));
+    format!("{}/api_search.php?sid={}&text={text}&keywords=yes&title=no&description=no&submissions_per_page=100&page={page}", Site::Inkbunny.url(), enc(sid))
+}
+
+/// Beta (101): the error Inkbunny gives for a session it no longer knows.
+pub const INKBUNNY_OLD_SESSION: &str = "the guest session ended";
 
 /// The slides in one answer, and how many posts the answer held before filtering
 /// (fewer than the page size means the results have run out).
@@ -665,8 +684,49 @@ fn parse_posts(c: &Config, site: Site, body: &str) -> Result<(Vec<Slide>, usize)
         Site::Gelbooru | Site::Rule34 | Site::Xbooru => dapi(c, site, body),
         Site::Wallhaven => json_posts(body, Some("data")).map(|p| (p.iter().filter_map(|v| wallhaven(c, v)).collect(), p.len())),
         Site::Paheal => paheal(c, site, body),
+        Site::Inkbunny if body.contains("\"error_code\":2") => Err(INKBUNNY_OLD_SESSION.into()),
+        Site::Inkbunny => json_posts(body, Some("submissions")).map(|p| (p.iter().filter_map(|v| inkbunny(c, v)).collect(), p.len())),
         Site::Hydrus | Site::Local | Site::Custom(_) => Ok((vec![], 0)),
     }
+}
+
+/// Beta (101): an Inkbunny submission. Its rating is General, Mature or Adult (s, q, e); the search gives no
+/// keywords, so the artist and the kind stand in for the tags (the blacklist sees only those), and no score or size.
+/// Only pictures, gifs and videos: the kind comes from the mimetype (stories, music and Flash are left out).
+fn inkbunny(c: &Config, post: &Value) -> Option<Slide> {
+    let file = str_of(post, "file_url_full")?.to_string();
+    if !str_of(post, "mimetype").is_some_and(|m| m.starts_with("image/") || m.starts_with("video/")) {
+        return None;
+    }
+    let rating = match str_of(post, "rating_id") {
+        Some("0") => "s",
+        Some("1") => "q",
+        _ => "e",
+    };
+    let artist = str_of(post, "username").unwrap_or("").to_lowercase();
+    let kind = str_of(post, "type_name").unwrap_or("").to_lowercase().replace(' ', "_");
+    let tags = format!("{artist} {kind}").trim().to_string();
+    let media = c.accepts(&file, Some(rating), &tags, None)?;
+    let id = str_of(post, "submission_id")?;
+    // "2026-12-01 02:46:50.052711+00": UTC.
+    let date = str_of(post, "create_datetime").and_then(|d| d.get(..19)).map(|d| iso_date(&format!("{d} +0000"))).unwrap_or_default();
+    Some(Slide {
+        explicit: rating == "e",
+        safe: rating == "s",
+        site_id: Site::Inkbunny.id().into(),
+        viewable_website_post_url: format!("{}/s/{id}", Site::Inkbunny.url()),
+        preview_file_url: str_of(post, "thumbnail_url_huge_noncustom").unwrap_or(&file).into(),
+        sample_file_url: str_of(post, "file_url_screen").filter(|_| media != MediaType::Video).map(String::from),
+        // The search tells only the preview's size: its shape is the picture's, for the mosaic.
+        width: num_of(post, "thumb_huge_noncustom_x"),
+        height: num_of(post, "thumb_huge_noncustom_y"),
+        date,
+        media_type: media,
+        tags,
+        file_url: file,
+        id: Value::String(id.into()),
+        ..Default::default()
+    })
 }
 
 /// Beta (99): Rule34.paheal's Danbooru-like answer (XML attributes). It has no ratings, and the score it gives is
@@ -1253,6 +1313,23 @@ mod tests {
         assert_eq!((n, s.width, s.score, s.tags.as_str(), s.safe), (2, 5279, 4, "general sfw", true));
         assert_eq!((s.preview_file_url.as_str(), s.date.as_str()), ("https://th.wallhaven.cc/orig/gw/gwvld7.jpg", "2026-11-29T16:30:26.000Z"));
         assert_eq!(parse(&Config { safe: true, ..config() }, Site::Wallhaven, body).unwrap().0.len(), 1);
+    }
+
+    #[test]
+    fn inkbunny_submissions() {
+        let body = r#"{"sid":"x","page":1,"pages_count":3,"submissions":[
+            {"submission_id":"3996298","username":"DarkGeode","create_datetime":"2026-12-01 02:46:50.052711+00","mimetype":"image/jpeg","rating_id":"0","type_name":"Picture/Pinup",
+             "file_url_full":"https://de.ib.metapix.net/files/full/6250/a.jpg","file_url_screen":"https://de.ib.metapix.net/files/screen/6250/a.jpg","thumbnail_url_huge_noncustom":"https://de.ib.metapix.net/files/preview/6250/a.jpg"},
+            {"submission_id":"2","username":"b","mimetype":"video/mp4","rating_id":"2","type_name":"Video - Animation","file_url_full":"https://de.ib.metapix.net/files/full/1/b.mp4"},
+            {"submission_id":"3","username":"c","mimetype":"text/plain","rating_id":"0","type_name":"Writing - Document","file_url_full":"https://de.ib.metapix.net/files/full/1/c.txt"}]}"#;
+        let (slides, n) = parse(&config(), Site::Inkbunny, body).unwrap();
+        assert_eq!((slides.len(), n), (2, 3));
+        let s = &slides[0];
+        assert_eq!((s.tags.as_str(), s.date.as_str(), s.safe, s.viewable_website_post_url.as_str()), ("darkgeode picture/pinup", "2026-12-01T02:46:50.000Z", true, "https://inkbunny.net/s/3996298"));
+        assert_eq!((slides[1].media_type, slides[1].explicit, slides[1].sample_file_url.is_none()), (MediaType::Video, true, true));
+        assert_eq!(parse(&Config { safe: true, ..config() }, Site::Inkbunny, body).unwrap().0.len(), 1);
+        assert_eq!(parse(&config(), Site::Inkbunny, r#"{"error_code":2,"error_message":"Invalid Session ID"}"#).unwrap_err(), INKBUNNY_OLD_SESSION);
+        assert_eq!(inkbunny_url("a b", "fox rating:e order:score", 2), "https://inkbunny.net/api_search.php?sid=a%20b&text=fox&keywords=yes&title=no&description=no&submissions_per_page=100&page=2");
     }
 
     #[test]

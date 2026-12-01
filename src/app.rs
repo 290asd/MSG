@@ -2876,7 +2876,7 @@ impl App {
     fn info_line(&self, ctx: &egui::Context) {
         let Some(slide) = self.current_ref() else { return };
         let mut parts: Vec<String> = super::settings_ui::artist_of(slide).map(|a| a.replace('_', " ")).into_iter().collect();
-        if !matches!(slide.site_id.as_str(), "LOCL" | "HYDR" | "PAHE") {
+        if !matches!(slide.site_id.as_str(), "LOCL" | "HYDR" | "PAHE" | "INKB") {
             parts.push(format!("score {}", slide.score));
         }
         if let Some(day) = chrono::DateTime::from_timestamp(slide.timestamp(), 0).filter(|_| slide.timestamp() > 0) {

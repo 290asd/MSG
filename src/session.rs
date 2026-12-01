@@ -552,7 +552,19 @@ async fn fetch_page(engine: &Engine, cfg: &Config, mut cursor: Cursor, text: &st
             }
         }
     }
-    let Some(url) = sites::request_url(cfg, &cursor, text) else {
+    // Beta (101): Inkbunny is asked with a guest session.
+    let url = if site == Site::Inkbunny {
+        match inkbunny_session(engine, cfg).await {
+            Ok(sid) => Some(sites::inkbunny_url(&sid, text, cursor.page + 1)),
+            Err(e) => {
+                cursor.exhausted = true;
+                return (cursor, vec![], Some(warn(e)));
+            }
+        }
+    } else {
+        sites::request_url(cfg, &cursor, text)
+    };
+    let Some(url) = url else {
         cursor.exhausted = true;
         return (cursor, vec![], None);
     };
@@ -579,10 +591,39 @@ async fn fetch_page(engine: &Engine, cfg: &Config, mut cursor: Cursor, text: &st
             (cursor, slides, None)
         }
         Err(e) => {
+            // An ended Inkbunny session: the next search makes a new one.
+            if e == sites::INKBUNNY_OLD_SESSION {
+                *INKBUNNY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
             cursor.exhausted = true;
             (cursor, vec![], Some(warn(e)))
         }
     }
+}
+
+/// Beta (101): Inkbunny's guest session, the ratings it was set to show (safe, questionable, explicit) and when it
+/// was made; a new one every 20 minutes, as an unused session ends.
+static INKBUNNY: Mutex<Option<(String, [bool; 3], std::time::Instant)>> = Mutex::new(None);
+
+/// Beta (101): a guest session that shows Mature with questionable ticked and Adult with explicit (all when none is
+/// ticked, as the filter then lets everything through).
+async fn inkbunny_session(engine: &Engine, cfg: &Config) -> Result<String, String> {
+    let wanted = [cfg.safe, cfg.questionable, cfg.explicit];
+    if let Some((sid, ratings, made)) = INKBUNNY.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        if ratings == wanted && made.elapsed() < std::time::Duration::from_secs(20 * 60) {
+            return Ok(sid);
+        }
+    }
+    let base = Site::Inkbunny.url();
+    let login = net::get_text(&engine.client, &engine.store, &format!("{base}/api_login.php?username=guest")).await?;
+    let sid = serde_json::from_str::<Value>(&login).ok().and_then(|v| v["sid"].as_str().map(String::from)).ok_or("the guest login failed")?;
+    let all = wanted == [false; 3];
+    let yes = |on: bool| if on || all { "yes" } else { "no" };
+    let (mature, adult) = (yes(cfg.questionable), yes(cfg.explicit));
+    let ratings = format!("{base}/api_userrating.php?sid={}&tag%5B2%5D={mature}&tag%5B3%5D={mature}&tag%5B4%5D={adult}&tag%5B5%5D={adult}", urlencoding::encode(&sid));
+    net::get_text(&engine.client, &engine.store, &ratings).await?;
+    *INKBUNNY.lock().unwrap_or_else(|e| e.into_inner()) = Some((sid.clone(), wanted, std::time::Instant::now()));
+    Ok(sid)
 }
 
 /// The first post the sites give for a search (a quick search's card).

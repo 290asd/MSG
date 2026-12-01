@@ -77,6 +77,9 @@ pub fn referer_for(url: &Url) -> Option<&'static str> {
         Some("https://rule34.xxx/")
     } else if host.ends_with("realbooru.com") {
         Some("https://realbooru.com/")
+    } else if host.ends_with("metapix.net") {
+        // Inkbunny's files (beta 101) turn away a request without it.
+        Some("https://inkbunny.net/")
     } else {
         None
     }
