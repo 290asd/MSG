@@ -25,12 +25,14 @@ pub enum Site {
     Ponybooru,
     // Beta (100): wallpapers.
     Wallhaven,
+    // Beta (99): Rule34.paheal (Shimmie).
+    Paheal,
 }
 
 impl Site {
-    pub const ALL: [Site; 16] = [
-        Site::Danbooru, Site::Derpibooru, Site::E621, Site::Furbooru, Site::Gelbooru, Site::Konachan, Site::Manebooru,
-        Site::Ponybooru, Site::Rule34, Site::Safebooru, Site::Tantabus, Site::Wallhaven, Site::Xbooru, Site::Yandere, Site::Hydrus, Site::Local,
+    pub const ALL: [Site; 17] = [
+        Site::Danbooru, Site::Derpibooru, Site::E621, Site::Furbooru, Site::Gelbooru, Site::Konachan, Site::Manebooru, Site::Ponybooru,
+        Site::Rule34, Site::Paheal, Site::Safebooru, Site::Tantabus, Site::Wallhaven, Site::Xbooru, Site::Yandere, Site::Hydrus, Site::Local,
     ];
 
     /// The Settings › Beta switch a site comes with: without it the site isn't listed or searched.
@@ -38,6 +40,7 @@ impl Site {
         match self {
             Site::Furbooru | Site::Manebooru | Site::Ponybooru => Some("betaPhilomena"),
             Site::Wallhaven => Some("betaWallhaven"),
+            Site::Paheal => Some("betaPaheal"),
             _ => None,
         }
     }
@@ -61,6 +64,7 @@ impl Site {
             Site::Manebooru => "MANE",
             Site::Ponybooru => "PONY",
             Site::Wallhaven => "WALL",
+            Site::Paheal => "PAHE",
         }
     }
 
@@ -86,6 +90,7 @@ impl Site {
             Site::Manebooru => "Manebooru",
             Site::Ponybooru => "Ponybooru",
             Site::Wallhaven => "Wallhaven",
+            Site::Paheal => "Rule34.paheal",
         }
     }
 
@@ -105,6 +110,7 @@ impl Site {
             Site::Manebooru => "https://manebooru.art",
             Site::Ponybooru => "https://ponybooru.org",
             Site::Wallhaven => "https://wallhaven.cc",
+            Site::Paheal => "https://rule34.paheal.net",
             // Hydrus's address is in the settings (hydrus::base).
             Site::Hydrus | Site::Local => "",
         }
@@ -365,6 +371,11 @@ const RULE34_TERMS: &[(&str, &str)] = &[
     ("order:score", "sort:score"), ("order:score_asc", "sort:score_asc"), ("order:score_desc", "sort:score_desc"),
     ("sort:-upload", ""),
 ];
+// Rule34.paheal has no ratings (a rating: word is a tag nothing has), and all of it counts as explicit.
+const PAHEAL_TERMS: &[(&str, &str)] = &[
+    (r"rating:e\S*", ""), ("sort:id", "order:id"), ("sort:id_asc", "order:id_asc"), ("sort:id_desc", "order:id_desc"),
+    ("sort:score", "order:score"), ("sort:score_asc", "order:score_asc"), ("sort:score_desc", "order:score_desc"), ("sort:-upload", ""),
+];
 
 pub fn site_query(site: Site, text: &str) -> String {
     let terms = match site {
@@ -372,6 +383,7 @@ pub fn site_query(site: Site, text: &str) -> String {
         Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => PHILOMENA_TERMS,
         Site::Gelbooru | Site::Xbooru => GELBOORU_TERMS,
         Site::Rule34 | Site::Safebooru => RULE34_TERMS,
+        Site::Paheal => PAHEAL_TERMS,
         Site::Hydrus | Site::Local | Site::Wallhaven => &[],
     };
     let mut query = hot_query(site, text.trim());
@@ -454,6 +466,7 @@ pub fn tag_suggestions_url(site: Site, word: &str) -> Option<String> {
         Site::Rule34 => format!("https://api.rule34.xxx/autocomplete.php?q={w}"),
         Site::Safebooru | Site::Xbooru => format!("{base}/autocomplete.php?q={w}"),
         Site::Derpibooru | Site::Tantabus | Site::Furbooru | Site::Manebooru | Site::Ponybooru => format!("{base}/api/v1/json/search/tags?q={w}*&per_page=10"),
+        Site::Paheal => format!("{base}/api/internal/autocomplete?s={w}"),
         // Wallhaven has no tag list to ask.
         Site::Hydrus | Site::Local | Site::Wallhaven => return None,
     })
@@ -463,6 +476,10 @@ pub fn tag_suggestions_url(site: Site, word: &str) -> Option<String> {
 pub fn parse_tag_suggestions(body: &str) -> Vec<(String, u64)> {
     let Ok(value) = serde_json::from_str::<Value>(body) else { return vec![] };
     let list = value.as_array().or_else(|| value["tags"].as_array());
+    if let (None, Some(names)) = (list, value.as_object()) {
+        // Rule34.paheal: {"landscape": {"count": 2}}.
+        return names.iter().filter_map(|(name, tag)| Some((name.replace(' ', "_"), tag["count"].as_u64()?))).collect();
+    }
     list.into_iter().flatten().filter_map(|tag| {
         let name = tag["name"].as_str().or_else(|| tag["value"].as_str())?;
         let number = |v: &Value| v.as_u64().or_else(|| v.as_str()?.parse().ok());
@@ -532,6 +549,7 @@ pub fn request_url(c: &Config, cursor: &Cursor, search: &str) -> Option<String> 
         Site::Xbooru => format!("{base}/index.php?page=dapi&s=post&q=index&tags={query}&pid={}&limit={limit}", page - 1),
         // Safe and sketchy (nsfw needs an API key); the rating filter takes what isn't wanted.
         Site::Wallhaven => format!("{base}/api/v1/search?q={query}&page={page}&purity=110&sorting=date_added&order=desc"),
+        Site::Paheal => format!("{base}/api/danbooru/find_posts?tags={query}&page={page}&limit={limit}"),
         Site::Hydrus | Site::Local => return None,
     })
 }
@@ -557,8 +575,63 @@ fn parse_posts(c: &Config, site: Site, body: &str) -> Result<(Vec<Slide>, usize)
         Site::Safebooru => safebooru(c, body),
         Site::Gelbooru | Site::Rule34 | Site::Xbooru => dapi(c, site, body),
         Site::Wallhaven => json_posts(body, Some("data")).map(|p| (p.iter().filter_map(|v| wallhaven(c, v)).collect(), p.len())),
+        Site::Paheal => paheal(c, body),
         Site::Hydrus | Site::Local => Ok((vec![], 0)),
     }
+}
+
+/// Beta (99): Rule34.paheal's Danbooru-like answer (XML attributes). It has no ratings, and the score it gives is
+/// always 0, so every post counts as explicit and has no score. Its file addresses have no ending: the uploaded file's
+/// name gives the media type, and the address carries the ending as its query (?png), which the server ignores and a
+/// download's name takes (files::safe_file_name). The tags are lowercased, as on the other sites.
+fn paheal(c: &Config, body: &str) -> Result<(Vec<Slide>, usize), String> {
+    let body = xml_entities(body);
+    let doc = roxmltree::Document::parse(&body).map_err(|_| "the answer was not XML".to_string())?;
+    let posts: Vec<_> = doc.descendants().filter(|n| n.has_tag_name("post")).collect();
+    let slides = posts
+        .iter()
+        .filter_map(|p| {
+            let field = |name: &str| p.attribute(name).map(str::trim).filter(|s| !s.is_empty());
+            let number = |name: &str| field(name).and_then(|n| n.parse().ok()).unwrap_or(0);
+            let ending = field("file_name")?.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).filter(|e| (1..=4).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()))?;
+            let tags = field("tags").unwrap_or("").to_lowercase();
+            let kind = c.accepts(&format!("x.{ending}"), Some("e"), &tags, None)?;
+            let file = format!("{}?{ending}", field("file_url")?);
+            let id = field("id")?;
+            Some(Slide {
+                explicit: true,
+                site_id: Site::Paheal.id().into(),
+                viewable_website_post_url: format!("{}/post/view/{id}", Site::Paheal.url()),
+                preview_file_url: field("preview_url").unwrap_or(&file).into(),
+                width: number("width"),
+                height: number("height"),
+                date: iso_date(&format!("{} +0000", field("date").unwrap_or(""))),
+                media_type: kind,
+                md5: field("md5").unwrap_or("").into(),
+                tags,
+                file_url: file,
+                id: Value::String(id.into()),
+                sources: web_sources(field("source")),
+                ..Default::default()
+            })
+        })
+        .collect();
+    Ok((slides, posts.len()))
+}
+
+/// Shimmie writes the fields with HTML's named characters (t&iacute;tulo), which XML doesn't know: Latin-1's become
+/// the letters, and any other is kept as its text.
+fn xml_entities(body: &str) -> std::borrow::Cow<'_, str> {
+    const LATIN1: &str = "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro \
+        para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml \
+        Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute \
+        acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide \
+        oslash ugrave uacute ucirc uuml yacute thorn yuml";
+    let re = Regex::new(r"&([A-Za-z][A-Za-z0-9]*);").expect("entity pattern");
+    re.replace_all(body, |c: &regex::Captures| match &c[1] {
+        "amp" | "lt" | "gt" | "quot" | "apos" => c[0].to_string(),
+        name => LATIN1.split_whitespace().position(|n| n == name).and_then(|i| char::from_u32(160 + i as u32)).map_or_else(|| format!("&amp;{name};"), String::from),
+    })
 }
 
 /// Beta (100): a wallpaper. Its purity is the rating (sfw, sketchy, nsfw); the search doesn't give the tags, so the
@@ -1086,6 +1159,28 @@ mod tests {
         assert_eq!((n, s.width, s.score, s.tags.as_str(), s.safe), (2, 5279, 4, "general sfw", true));
         assert_eq!((s.preview_file_url.as_str(), s.date.as_str()), ("https://th.wallhaven.cc/orig/gw/gwvld7.jpg", "2026-11-29T16:30:26.000Z"));
         assert_eq!(parse(&Config { safe: true, ..config() }, Site::Wallhaven, body).unwrap().0.len(), 1);
+    }
+
+    #[test]
+    fn paheal_posts() {
+        let body = "<posts count='461' offset='0'><post id='7524154' md5='f3e7' file_name='a b.PNG' file_url='https://r34i.paheal-cdn.net/f3/e7/f3e7' height='2000' width='3200' \
+            preview_url='https://r34t.paheal.net/f3/e7/f3e7' rating='?' date='2020-08-05 02:02:04.533563' tags='AI-generated Fox' source='https://x.example/a' score='0' author='u'/>\
+            <post id='2' file_name='v.webm' file_url='https://r34i.paheal-cdn.net/aa/bb/aabb' tags='Bad' date='2026-11-25 23:59:21'/><post id='3' file_name='noending' file_url='https://x/y'/></posts>";
+        let (slides, n) = parse(&config(), Site::Paheal, body).unwrap();
+        assert_eq!((slides.len(), n), (1, 3));
+        let s = &slides[0];
+        assert_eq!((s.file_url.as_str(), s.media_type, s.tags.as_str()), ("https://r34i.paheal-cdn.net/f3/e7/f3e7?png", MediaType::Image, "ai-generated fox"));
+        assert_eq!((s.viewable_website_post_url.as_str(), s.date.as_str(), s.width, s.explicit), ("https://rule34.paheal.net/post/view/7524154", "2020-08-05T02:02:04.000Z", 3200, true));
+        // All of it is explicit, and a video's kind comes from its file's name.
+        assert!(parse(&Config { safe: true, ..config() }, Site::Paheal, body).unwrap().0.is_empty());
+        let video = body.replace("tags='Bad'", "tags='x'");
+        assert_eq!(parse(&config(), Site::Paheal, &video).unwrap().0[1].media_type, MediaType::Video);
+        assert_eq!(site_query(Site::Paheal, "fox rating:explicit sort:score"), "fox  order:score");
+        assert_eq!(parse_tag_suggestions(r#"{"landscape":{"newtag":null,"count":2},"Land scaping":{"count":1}}"#), [("landscape".to_string(), 2), ("Land_scaping".to_string(), 1)]);
+        assert!(parse_tag_suggestions(r#"{"success":false,"message":"x"}"#).is_empty());
+        // HTML's named characters, which XML doesn't know.
+        let named = "<posts><post id='4' file_name='303 sin t&iacute;tulo.png' file_url='https://i/b' tags='Pok&eacute;mon &Ouml; a&hellip; b&amp;c'/></posts>";
+        assert_eq!(parse(&config(), Site::Paheal, named).unwrap().0[0].tags, "pokémon ö a&hellip; b&c");
     }
 
     #[test]

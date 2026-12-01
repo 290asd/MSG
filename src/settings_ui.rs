@@ -46,6 +46,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Slideshow", "betaFileActions", "Copy the post's link and show the file in its folder, from hotkeys or the side panel"),
     ("Sites & accounts", "betaPhilomena", "Furbooru, Manebooru and Ponybooru among the sites (Philomena sites like Derpibooru)"),
     ("Sites & accounts", "betaWallhaven", "Wallhaven among the sites: wallpapers, safe and sketchy ones (its search gives no tags, so the blacklist sees only the category)"),
+    ("Sites & accounts", "betaPaheal", "Rule34.paheal among the sites (it has no ratings or scores, so all of it counts as explicit)"),
     ("Sites & accounts", "betaProxy", "A proxy (HTTP) for everything MSG fetches, videos too, but not for this computer or your home network"),
     ("Sites & accounts", "betaMirrors","Other addresses for sites (mirrors), for a site that can't be reached at its own"),
     ("Sites & accounts", "betaE926", "e621 as e926: its safe-only twin, with the same accounts and favorites"),

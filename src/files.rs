@@ -53,11 +53,18 @@ pub fn download_path(store: &Store, relative: &str) -> Result<PathBuf, String> {
 
 /// A file name from a URL, safe for Windows: no folders, no reserved characters.
 pub fn safe_file_name(url: &str) -> String {
-    let name = net::web_url(url)
+    let url = net::web_url(url);
+    let name = url
+        .as_ref()
         .and_then(|u| u.path_segments().and_then(|mut s| s.next_back().map(str::to_string)))
         .and_then(|n| urlencoding::decode(&n).ok().map(|n| n.into_owned()))
         .unwrap_or_default();
-    let name = clean_file_name(&name);
+    // An address without an ending can carry it as its query (Rule34.paheal's, sites::paheal).
+    let ending = url.as_ref().and_then(|u| u.query()).filter(|q| !name.contains('.') && (1..=4).contains(&q.len()) && q.chars().all(|c| c.is_ascii_alphanumeric()));
+    let name = clean_file_name(&match ending {
+        Some(e) => format!("{name}.{e}"),
+        None => name,
+    });
     if name.is_empty() {
         format!("file-{}", std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0))
     } else {
@@ -231,6 +238,8 @@ mod tests {
         assert_eq!(clean_file_name("Com3.tar.gz"), "_Com3.tar.gz");
         assert_eq!(clean_file_name("console.png"), "console.png");
         assert_eq!(safe_file_name("https://x.net/data/a%20b.jpg?x=1"), "a b.jpg");
+        assert_eq!(safe_file_name("https://r34i.paheal-cdn.net/f3/e7/f3e7?png"), "f3e7.png");
+        assert_eq!(safe_file_name("https://x.net/data/abc?page=2"), "abc");
     }
 
     #[test]
