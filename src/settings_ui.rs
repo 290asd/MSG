@@ -497,9 +497,21 @@ impl App {
                     }
                 }
             });
+            // The tag on trial, and the ones tried before.
+            let trial = self.store.get("forYouTrial").unwrap_or_default();
+            if let Some(tag) = trial["tag"].as_str() {
+                let days = trial["days"].as_array().map_or(0, Vec::len);
+                theme::row(ui, format!("Trying out {} (day {days} of {})", tag.replace('_', " "), super::session::TRIAL_DAYS), |_| {});
+            }
+            for (key, label) in [("liked", "Tried and liked"), ("disliked", "Tried, not liked")] {
+                let names: Vec<String> = trial[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(|t| t.replace('_', " ")).collect();
+                if !names.is_empty() {
+                    theme::row(ui, format!("{label}: {}", names.join(", ")), |_| {});
+                }
+            }
         });
         let n = super::session::FOR_YOU_TAGS;
-        theme::note(ui, &format!("Each dot is one of the tags that weigh most in your favorites: further right, the more posts on e621 have it; higher, the more it weighs in your taste (artists most, then characters and species, and newer favorites more than old ones; a word of a saved search counts as about ten new favorites of an artist). The search takes the {n} that your favorites have most often compared with e621, on the shaded side of the dashed line, so a tag that most posts have stays out however much you like it. It asks for the last three days' best with them, and for the last three days of what you follow (Following, below, on e621). The page is ordered by all the tags here, and a name you follow weighs as much as your heaviest tag."));
+        theme::note(ui, &format!("Each dot is one of the tags that weigh most in your favorites: further right, the more posts on e621 have it; higher, the more it weighs in your taste (artists most, then characters and species, and newer favorites more than old ones; a word of a saved search counts as about ten new favorites of an artist). The search takes the {n} that your favorites have most often compared with e621, on the shaded side of the dashed line, so a tag that most posts have stays out however much you like it. It asks for the last three days' best with them, and for the last three days of what you follow (Following, below, on e621). The page is ordered by all the tags here, and a name you follow weighs as much as your heaviest tag. To learn more, it also tries out one of your other tags at a time with a few of its best posts of the month: a favorite with that tag makes it part of your taste, and after {} days without one it isn't tried again.", super::session::TRIAL_DAYS));
         if build {
             self.build_for_you_chart();
         }

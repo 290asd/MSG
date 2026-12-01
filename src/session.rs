@@ -102,9 +102,9 @@ pub enum Msg {
     PoolCounts(HashMap<u64, usize>),
     /// A post's notes (beta 43).
     Notes { key: (String, String), notes: Vec<Note> },
-    /// The For you page's searches and ranking, for the search of `generation` (algorithms 24), and what they were
-    /// made of, for its chart.
-    ForYou { generation: u64, queries: Vec<String>, ranking: Arc<Ranking>, tags: ForYouTags },
+    /// The For you page's searches and ranking, for the search of `generation` (algorithms 24), what they were made
+    /// of (for its chart), and the tag it tries out.
+    ForYou { generation: u64, queries: Vec<String>, ranking: Arc<Ranking>, tags: ForYouTags, trial: Option<String> },
     /// A pasted list checked on e621: the names to follow (renamed ones by their new name), those e621 doesn't
     /// know, and why it couldn't be asked.
     Follow { names: Vec<String>, unknown: Vec<String>, error: Option<String> },
@@ -285,8 +285,10 @@ impl Search {
     }
 
     /// Algorithms (24): the For you page's searches (on e621) and order, once they are worked out.
-    pub fn take_for_you(&mut self, queries: Vec<String>, rank: Arc<Ranking>) {
-        self.cursors = queries.into_iter().map(|q| Cursor { query: Some(q), limit: FOR_YOU_PAGE, ..Cursor::new(Site::E621) }).collect();
+    pub fn take_for_you(&mut self, queries: Vec<String>, rank: Arc<Ranking>, trial: Option<String>) {
+        // The tag on trial: a few of its best posts of the month.
+        let trial = trial.map(|tag| Cursor { query: Some(format!("{tag} order:score date:month")), limit: TRIAL_PAGE, ..Cursor::new(Site::E621) });
+        self.cursors = queries.into_iter().map(|q| Cursor { query: Some(q), limit: FOR_YOU_PAGE, ..Cursor::new(Site::E621) }).chain(trial).collect();
         self.basis = self.cursors.iter().map(|c| (c.query.clone(), c.site)).collect();
         self.rank = Some(rank);
         self.loading = false;
@@ -642,20 +644,35 @@ const FOR_YOU_PAGE: usize = 320;
 /// The taste a word of a saved search (keys 1–0) adds: about ten new favorites of an artist. Measured 30.11.2026 with
 /// the search history too (10 a search, halving every 25): that narrowed the page to one kind, so it was left out.
 const SAVED_TASTE: f32 = 30.0;
+/// For you tries out one other tag of the favorites at a time (settings.json forYouTrial: its tag, the days it was
+/// shown, and the tags liked and not): a favorite with it makes it liked (as much taste as a saved search's word), and
+/// when it has been shown on TRIAL_DAYS days without one, it is not liked and not tried again (the user's idea).
+pub const TRIAL_DAYS: usize = 3;
+/// A tag on trial: so many of its best posts of the month...
+const TRIAL_PAGE: usize = 8;
+/// ...and so many posts on e621, so that the month has some and it isn't as common as most posts' tags.
+const TRIAL_POSTS: std::ops::RangeInclusive<f64> = 1_000.0..=200_000.0;
 
 /// Algorithms (24): the For you page from the favorites' taste, and the saved searches' words (SAVED_TASTE each).
 /// e621 tells how many posts the strongest tags have
 /// (tags.json; a tag e621 doesn't have is left out), and the search asks for the last three days' best
 /// (`~a ~b … order:score date:3days`) of the tags the favorites have most often compared with e621 (taste per post).
 /// A tag that most posts have would turn it into e621's overall best (measured 30.11.2026: 95 of 100). What you follow
-/// on e621 comes too: the reading list's last three days. The order weighs each tag by its taste times how rare it is
-/// on e621, and a followed word as much as the heaviest tag. Answers with Msg::ForYou.
+/// on e621 comes too: the reading list's last three days, and a tag on trial (TRIAL_DAYS). The order weighs each tag
+/// by its taste times how rare it is on e621, and a followed word or the tag on trial as much as the heaviest tag.
+/// Answers with Msg::ForYou.
 pub fn for_you(engine: &Engine, tx: Sender<Msg>, generation: u64, taste: Vec<(String, f32)>, skip: HashSet<(String, String)>, blacklist: HashSet<String>) {
     let engine = engine.clone();
     engine.rt.clone().spawn(async move {
+        let trial = engine.store.get("forYouTrial").filter(Value::is_object).unwrap_or_default();
+        let (liked, disliked) = (listed(&trial, "liked"), listed(&trial, "disliked"));
         let saved = engine.store.get("quickSearches").and_then(|v| v.as_array().cloned()).unwrap_or_default();
-        let taste = with_saved(taste, saved.iter().filter_map(|q| q["tags"].as_str()).flat_map(tag_words).collect());
-        let strongest: Vec<(String, f32)> = taste.into_iter().filter(|(t, _)| !blacklist.contains(t) && !t.contains(':')).take(FOR_YOU_CANDIDATES).collect();
+        let taste = with_saved(taste, saved.iter().filter_map(|q| q["tags"].as_str()).flat_map(tag_words).chain(liked.iter().cloned()).collect());
+        let ranked: Vec<(String, f32)> = taste.into_iter().filter(|(t, _)| !blacklist.contains(t) && !t.contains(':')).collect();
+        let (strongest, rest) = ranked.split_at(ranked.len().min(FOR_YOU_CANDIDATES));
+        // What could be tried out: the tags with no say otherwise, in two favorites or so at least.
+        let rest: Vec<(String, f32)> = rest.iter().filter(|(t, w)| *w >= 2.0 && !liked.contains(t) && !disliked.contains(t)).cloned().collect();
+        let strongest = strongest.to_vec();
         let mut counts: HashMap<String, f64> = HashMap::new();
         for chunk in strongest.chunks(100) {
             let list = urlencoding::encode(&chunk.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(",")).into_owned();
@@ -672,9 +689,70 @@ pub fn for_you(engine: &Engine, tx: Sender<Msg>, generation: u64, taste: Vec<(St
         let heaviest = weights.values().fold(0.0f32, |a, w| a.max(*w));
         weights.extend(follows.iter().filter(|(t, _)| !t.contains(char::is_whitespace)).map(|(t, _)| (t.clone(), heaviest)));
         queries.extend(Search::many_with(0, &follows, &engine.store, "date:3days").cursors.into_iter().filter_map(|c| c.query));
-        let _ = tx.send(Msg::ForYou { generation, queries, ranking: Arc::new(Ranking { weights, skip }), tags });
+        let trying = match trial_tag(&trial, &chrono::Local::now().date_naive().to_string()) {
+            Some(tag) => Some(tag),
+            None => pick_trial(&engine, &rest).await,
+        };
+        weights.extend(trying.iter().map(|t| (t.clone(), heaviest)));
+        let _ = tx.send(Msg::ForYou { generation, queries, ranking: Arc::new(Ranking { weights, skip }), tags, trial: trying });
         engine.wake();
     });
+}
+
+/// A tag to try out on For you: of 20 drawn at random by taste, the one the favorites have most often compared with
+/// e621, among those with TRIAL_POSTS posts there. None when e621 can't be asked or none fits.
+async fn pick_trial(engine: &Engine, rest: &[(String, f32)]) -> Option<String> {
+    use rand::seq::SliceRandom;
+    let drawn: Vec<&(String, f32)> = rest.choose_multiple_weighted(&mut rand::thread_rng(), 20, |t| t.1 as f64).ok()?.collect();
+    let list = urlencoding::encode(&drawn.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().join(",")).into_owned();
+    let tags = super::downloads::e621_json(engine, &format!("/tags.json?limit=320&search%5Bname%5D={list}")).await.ok()?;
+    let posts: HashMap<&str, f64> = tags.as_array()?.iter().filter_map(|t| Some((t["name"].as_str()?, t["post_count"].as_f64()?))).collect();
+    drawn.into_iter().filter_map(|(tag, taste)| posts.get(tag.as_str()).filter(|n| TRIAL_POSTS.contains(*n)).map(|n| (tag, *taste as f64 / n))).max_by(|a, b| a.1.total_cmp(&b.1)).map(|(tag, _)| tag.clone())
+}
+
+/// The names under `key` in forYouTrial.
+fn listed(trial: &Value, key: &str) -> HashSet<String> {
+    trial[key].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect()
+}
+
+fn push(trial: &mut Value, key: &str, item: &str) {
+    match trial[key].as_array_mut() {
+        Some(list) => list.push(Value::from(item)),
+        None => trial[key] = serde_json::json!([item]),
+    }
+}
+
+/// The tag on trial now, unless it has been shown on TRIAL_DAYS days before today.
+pub fn trial_tag(trial: &Value, today: &str) -> Option<String> {
+    let before = trial["days"].as_array().map_or(0, |days| days.iter().filter(|d| d.as_str() != Some(today)).count());
+    trial["tag"].as_str().filter(|_| before < TRIAL_DAYS).map(String::from)
+}
+
+/// forYouTrial after For you was shown trying `tag` today: a tag that gave way without a favorite was not liked.
+pub fn trial_shown(mut trial: Value, tag: Option<&str>, today: &str) -> Value {
+    if !trial.is_object() {
+        trial = serde_json::json!({});
+    }
+    if trial["tag"].as_str() != tag {
+        if let Some(old) = trial["tag"].as_str().map(String::from) {
+            push(&mut trial, "disliked", &old);
+        }
+        trial["tag"] = Value::from(tag);
+        trial["days"] = serde_json::json!([]);
+    }
+    if tag.is_some() && !trial["days"].as_array().is_some_and(|days| days.iter().any(|d| d == today)) {
+        push(&mut trial, "days", today);
+    }
+    trial
+}
+
+/// forYouTrial after a favorite with these tags, if the tag on trial is among them: liked, and another is tried next.
+pub fn trial_faved(mut trial: Value, tags: &str) -> Option<Value> {
+    let tag = trial["tag"].as_str().filter(|t| tags.split_whitespace().any(|x| x == *t))?.to_string();
+    push(&mut trial, "liked", &tag);
+    trial["tag"] = Value::Null;
+    trial["days"] = serde_json::json!([]);
+    Some(trial)
 }
 
 /// A search's words that are tags: no metatags, exclusions or wildcards; `~` (any of) doesn't matter here.
@@ -914,6 +992,23 @@ mod tests {
         let taste = with_saved(vec![("a".to_string(), 50.0), ("b".to_string(), 40.0)], saved);
         assert_eq!(taste[0], ("b".to_string(), 40.0 + SAVED_TASTE));
         assert_eq!(taste.len(), 4);
+    }
+
+    #[test]
+    fn a_tag_on_trial_is_liked_with_a_favorite_or_left_after_three_days() {
+        let mut trial = trial_shown(Value::Null, Some("a"), "2026-12-01");
+        trial = trial_shown(trial, Some("a"), "2026-12-01");
+        trial = trial_shown(trial, Some("a"), "2026-12-02");
+        trial = trial_shown(trial, Some("a"), "2026-12-03");
+        assert_eq!(trial_tag(&trial, "2026-12-03").as_deref(), Some("a"));
+        // Shown on three days before today: another one, and this one wasn't liked.
+        assert_eq!(trial_tag(&trial, "2026-12-04"), None);
+        trial = trial_shown(trial, Some("b"), "2026-12-04");
+        assert_eq!(listed(&trial, "disliked"), HashSet::from(["a".to_string()]));
+        assert!(trial_faved(trial.clone(), "x y").is_none());
+        let trial = trial_faved(trial, "x b y").expect("b is on trial");
+        assert_eq!(listed(&trial, "liked"), HashSet::from(["b".to_string()]));
+        assert_eq!(trial_tag(&trial, "2026-12-04"), None);
     }
 
     fn id_owner(s: &Slide) -> String {

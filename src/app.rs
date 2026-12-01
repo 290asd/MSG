@@ -1277,13 +1277,16 @@ impl App {
                 Msg::Notes { key, notes } => {
                     self.notes.insert(key, notes);
                 }
-                Msg::ForYou { generation, queries, ranking, tags } => {
+                Msg::ForYou { generation, queries, ranking, tags, trial } => {
                     let searched: HashSet<&str> = tags.iter().take(session::FOR_YOU_TAGS).map(|t| t.0.as_str()).collect();
                     let covered = self.fav.items.iter().filter(|s| s.tags.split_whitespace().any(|t| searched.contains(t))).count();
                     self.for_you_chart = Some((tags, covered));
                     if let Some(search) = self.search.as_mut().filter(|s| s.generation == generation) {
-                        search.take_for_you(queries, ranking);
+                        search.take_for_you(queries, ranking, trial.clone());
                         search.load_more(&self.engine, self.tx.clone());
+                        // The page shows the tag on trial today (not the chart only).
+                        let today = chrono::Local::now().date_naive().to_string();
+                        self.set("forYouTrial", session::trial_shown(self.store.get("forYouTrial").unwrap_or_default(), trial.as_deref(), &today));
                     }
                 }
                 Msg::Follow { names, unknown, error } => {
@@ -1356,6 +1359,10 @@ impl App {
         self.unfave = None;
         let faved = self.fav.toggle(&slide);
         self.fav.save(&self.store);
+        // Algorithms (24): a favorite with the tag For you is trying out makes it liked.
+        if let Some(trial) = session::trial_faved(self.store.get("forYouTrial").unwrap_or_default(), &slide.tags).filter(|_| faved) {
+            self.set("forYouTrial", trial);
+        }
         favorites::sync_e621(&self.engine, &self.tx, &slide, faved);
         super::hydrus::sync(&self.engine, &self.tx, &slide, faved);
         if self.mode == Mode::Favorites {
