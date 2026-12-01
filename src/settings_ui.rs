@@ -20,6 +20,7 @@ const TILE_RADIUS: u8 = 8;
 /// Settings › Beta: what is being tried out (CLAUDE.md, "Tiekartta ja beta"). Each one is off until turned on, and
 /// they are grouped like the settings, in the settings' order: (group, key, label).
 const BETA: &[(&str, &str, &str)] = &[
+    ("Appearance", "betaSettingsFind", "Find a setting: a field above the settings' sections, and the sections that have it"),
     ("Home", "betaFollowImport", "Follow many at once: paste a list of artists or tags (Home › Following)"),
     ("Home", "betaHotDays", "Hottest of earlier days, weeks …: ◀ and ▶ by the Hottest switch"),
     ("Home", "betaFollowTools", "Following: find, sort A–Z, and pause a followed search (kept on the list, but not read)"),
@@ -297,6 +298,24 @@ impl App {
         let area = ui.available_rect_before_wrap();
         let list = egui::Rect::from_min_size(area.min + Vec2::new(0.0, 6.0), Vec2::new(LIST_W, area.height() - 12.0));
         super::glass::panel(ui, list, super::glass::bar(&ctx));
+        let rest = egui::Rect::from_min_max(egui::pos2(list.right() + theme::S2, area.top()), area.max);
+        // Beta (119): a field above the sections finds a setting by its words. Every section is drawn unseen to
+        // count its matches (only while something is typed); the first section with any is opened, and its
+        // first match scrolled to.
+        let find_id = egui::Id::new("settings find");
+        let mut words = if self.flag("betaSettingsFind") { ctx.data(|d| d.get_temp::<String>(find_id)).unwrap_or_default() } else { String::new() };
+        let counts: Vec<usize> = if words.trim().is_empty() {
+            Vec::new()
+        } else {
+            TABS.iter().map(|(tab, _, _)| {
+                theme::find(&words, false);
+                let mut unseen = ui.new_child(egui::UiBuilder::new().id_salt(("settings find", *tab as usize)).max_rect(rest).invisible());
+                self.tab_body(&mut unseen, &ctx, *tab);
+                theme::found()
+            }).collect()
+        };
+        theme::find("", false);
+        let mut typed = false;
         ui.scope_builder(egui::UiBuilder::new().max_rect(list.shrink(theme::S2)), |ui| {
             ui.horizontal(|ui| {
                 if theme::icon_button(ui, icon::BACK, "Back", false).clicked() {
@@ -305,13 +324,41 @@ impl App {
                 ui.label(RichText::new("Settings").font(theme::semibold(15.0)));
             });
             ui.add_space(theme::S2);
-            for (tab, glyph, name) in TABS {
-                if theme::drawer_row(ui, glyph, name, self.tab == tab).clicked() {
+            if self.flag("betaSettingsFind") {
+                typed = ui.add(egui::TextEdit::singleline(&mut words).hint_text("Find a setting").desired_width(f32::INFINITY)).changed();
+                if !counts.is_empty() && counts.iter().all(|&k| k == 0) {
+                    theme::note(ui, "No setting has these words.");
+                }
+                ui.add_space(theme::S2);
+            }
+            for (n, (tab, glyph, name)) in TABS.into_iter().enumerate() {
+                let found = counts.get(n).copied();
+                let label = match found {
+                    Some(k) if k > 0 => format!("{name}  ({k})"),
+                    _ => name.to_string(),
+                };
+                if ui.add_enabled_ui(found != Some(0), |ui| theme::drawer_row(ui, glyph, &label, self.tab == tab)).inner.clicked() {
                     self.tab = tab;
                     self.recording = None;
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("settings find scroll"), true));
                 }
             }
         });
+        if typed {
+            ctx.data_mut(|d| {
+                d.insert_temp(find_id, words.clone());
+                d.insert_temp(egui::Id::new("settings find scroll"), true);
+            });
+            // The counts are of the words before this key; the next frame opens the right section.
+            ctx.request_repaint();
+        }
+        let scroll = ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("settings find scroll"))).unwrap_or(false);
+        if scroll && !typed {
+            if let Some(first) = counts.iter().position(|&k| k > 0).filter(|_| counts[self.tab as usize] == 0) {
+                self.tab = TABS[first].0;
+                self.recording = None;
+            }
+        }
         // A new section fades in quickly (0.12 s), so its switches don't seem to jump from the last section's.
         let (now, changed) = (ctx.input(|i| i.time), egui::Id::new("settings section shown"));
         let (shown, since) = ctx.data(|d| d.get_temp::<(usize, f64)>(changed)).unwrap_or((self.tab as usize, 0.0));
@@ -323,7 +370,6 @@ impl App {
         }
         // The content in a readable width, centred in what is left. Each section is a scroll area of its own: its
         // widgets (and their animations) and its place on the page are its own.
-        let rest = egui::Rect::from_min_max(egui::pos2(list.right() + theme::S2, area.top()), area.max);
         ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
             ui.multiply_opacity(fade);
             egui::ScrollArea::vertical().id_salt(("settings", self.tab as usize)).auto_shrink(false).show(ui, |ui| {
@@ -333,24 +379,30 @@ impl App {
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                         ui.add_space(theme::S6);
                         ui.spacing_mut().item_spacing.y = 4.0;
-                        match self.tab {
-                            Tab::Appearance => self.tab_appearance(ui, &ctx),
-                            Tab::Home => self.tab_home(ui),
-                            Tab::Search => self.tab_search(ui),
-                            Tab::Filtering => self.tab_filtering(ui),
-                            Tab::Slideshow => self.tab_slideshow(ui),
-                            Tab::Sites => self.tab_sites(ui),
-                            Tab::Favorites => self.tab_favorites(ui),
-                            Tab::Storage => self.tab_storage(ui),
-                            Tab::Hotkeys => self.tab_hotkeys(ui, &ctx),
-                            Tab::Beta => self.tab_beta(ui),
-                            Tab::About => self.tab_about(ui),
-                        }
+                        theme::find(&words, scroll);
+                        self.tab_body(ui, &ctx, self.tab);
+                        theme::find("", false);
                         ui.add_space(theme::S6);
                     });
                 });
             });
         });
+    }
+
+    fn tab_body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, tab: Tab) {
+        match tab {
+            Tab::Appearance => self.tab_appearance(ui, ctx),
+            Tab::Home => self.tab_home(ui),
+            Tab::Search => self.tab_search(ui),
+            Tab::Filtering => self.tab_filtering(ui),
+            Tab::Slideshow => self.tab_slideshow(ui),
+            Tab::Sites => self.tab_sites(ui),
+            Tab::Favorites => self.tab_favorites(ui),
+            Tab::Storage => self.tab_storage(ui),
+            Tab::Hotkeys => self.tab_hotkeys(ui, ctx),
+            Tab::Beta => self.tab_beta(ui),
+            Tab::About => self.tab_about(ui),
+        }
     }
 
     fn tab_appearance(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {

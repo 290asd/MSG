@@ -679,7 +679,11 @@ pub fn group<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) 
     let t = tok(ui.ctx());
     ui.add_space(S3);
     if !title.is_empty() {
-        ui.label(RichText::new(title).font(medium(12.0)).color(t.text2));
+        let hit = matches_find(title);
+        let response = ui.label(RichText::new(title).font(medium(12.0)).color(if hit { t.accent } else { t.text2 }));
+        if hit {
+            found_one(&response);
+        }
         ui.add_space(S1);
     }
     egui::Frame::NONE.fill(t.surface.gamma_multiply(0.85)).stroke(Stroke::new(1.0, t.hairline)).corner_radius(RADIUS_M).inner_margin(Margin::symmetric(14, 2)).show(ui, |ui| {
@@ -696,12 +700,53 @@ pub fn row<R>(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>, add: impl F
         ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), Stroke::new(1.0, color));
     }
     let label = label.into();
-    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 42.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    let hit = matches_find(label.text());
+    let row = ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 42.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let inner = add(ui);
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(egui::Label::new(label).wrap()));
         inner
+    });
+    if hit {
+        let rect = row.response.rect.expand2(Vec2::new(8.0, -3.0));
+        ui.painter().rect_stroke(rect, RADIUS_S, Stroke::new(1.5, tok(ui.ctx()).accent), egui::StrokeKind::Outside);
+        found_one(&row.response);
+    }
+    row.inner
+}
+
+thread_local! {
+    /// Settings › Find (beta 119): the words looked for (lower case), the rows and titles they matched in what was
+    /// drawn since `find`, and whether the first match still has to be scrolled to.
+    static FIND: std::cell::RefCell<(Vec<String>, usize, bool)> = const { std::cell::RefCell::new((Vec::new(), 0, false)) };
+}
+
+/// Starts looking for `words` in the rows and group titles drawn next (empty: nothing is looked for). `scroll`
+/// brings the first match into view.
+pub fn find(words: &str, scroll: bool) {
+    FIND.with_borrow_mut(|f| *f = (words.split_whitespace().map(str::to_lowercase).collect(), 0, scroll));
+}
+
+/// How many rows and titles matched since `find`.
+pub fn found() -> usize {
+    FIND.with_borrow(|f| f.1)
+}
+
+/// Every word looked for is in `text`.
+fn matches_find(text: &str) -> bool {
+    FIND.with_borrow(|f| !f.0.is_empty() && {
+        let text = text.to_lowercase();
+        f.0.iter().all(|w| text.contains(w.as_str()))
     })
-    .inner
+}
+
+fn found_one(response: &egui::Response) {
+    let scroll = FIND.with_borrow_mut(|f| {
+        f.1 += 1;
+        std::mem::take(&mut f.2)
+    });
+    if scroll {
+        response.scroll_to_me(Some(egui::Align::Center));
+    }
 }
 
 /// A small explanation under or between the groups.

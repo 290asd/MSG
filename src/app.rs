@@ -3705,6 +3705,11 @@ impl App {
             match action.split_once('=') {
                 Some(("shot", name)) => ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(name.to_string()))),
                 Some(("tab", name)) => self.open_tab(name),
+                // Beta (119): words in Settings' find field, + for a space.
+                Some(("find", words)) => ctx.data_mut(|d| {
+                    d.insert_temp(egui::Id::new("settings find"), words.replace('+', " "));
+                    d.insert_temp(egui::Id::new("settings find scroll"), true);
+                }),
                 // Beta (86): Settings › Favorites › Check e621.
                 _ if action == "checkDeleted" => {
                     let ids = self.fav.items.iter().filter(|s| s.site_id == "E621").map(|s| super::slide::id_text(&s.id)).collect();
