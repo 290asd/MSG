@@ -65,6 +65,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Downloads & storage", "betaPoolCbz", "A pool as one CBZ file for comic readers: the side panel's book button while you read an e621 pool"),
     ("Downloads & storage", "betaSpeedLimit","A speed limit for downloads: the Download button, Download all and the offline copies together"),
     ("Hotkeys", "betaKeyCombos", "One key, several actions: the picture's own go first and moving to another picture last, so a key for Fave and Next faves the one on the screen"),
+    ("Hotkeys", "betaGamepad", "A game controller (Xbox-style, through Windows): the slideshow from the couch"),
     ("Hotkeys", "betaPalette", "Command palette (Ctrl+K): find an action, a page, a settings section or a saved search by its name, or search for what you typed"),
 ];
 
@@ -1102,6 +1103,19 @@ impl App {
                     self.set("downloadTemplate", json!(text));
                 }
                 theme::note(ui, "Words: {artist} {site} {id} {md5} {name} (the file's own) {ext} {date} {pool}. A / makes a folder.");
+            }
+            // Beta (113): the controller is read only while this is on.
+            "betaGamepad" => {
+                if changed {
+                    if on {
+                        super::gamepad::start(self.engine.wake.clone());
+                    } else {
+                        super::gamepad::stop();
+                    }
+                }
+                if on {
+                    theme::note(ui, "A play / pause (and starts the slideshow on a mosaic), B back, X fave, Y tags, ◀ ▶ or LB RB or the left stick to a side: previous and next, ▲ ▼: 10 back or forward, Start: fullscreen, View: the front page, the left stick pressed: sound off and on. Only while MSG's window has the focus.");
+                }
             }
             // Beta (115): the PIN is kept only as a salted hash (store::SECRETS: out of backups, sealed with the keys).
             "betaPinLock" if on => {

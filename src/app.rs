@@ -702,6 +702,9 @@ impl App {
             return app;
         }
         media::clear_video_files();
+        if app.flag("betaGamepad") {
+            super::gamepad::start(app.engine.wake.clone());
+        }
         let (limit, max_age) = (media::disk_limit(&app.store), media::disk_max_age(&app.store));
         std::thread::spawn(move || media::trim_disk_cache(limit, max_age));
         app.downloader.schedule(Duration::from_secs(15));
@@ -4137,6 +4140,13 @@ impl eframe::App for App {
         } else {
             self.palette_keys(&ctx);
             self.handle_keys(&ctx);
+            // Beta (113): the controller's buttons, only while MSG has the focus (not while a game in front has it).
+            let pressed = super::gamepad::take();
+            if ctx.input(|i| i.focused) {
+                for action in pressed {
+                    self.act(&ctx, action);
+                }
+            }
         }
         // A size set with Ctrl + and Ctrl − (egui's own keys) or the slider is kept for the next start.
         if (ctx.zoom_factor() as f64 - self.number("uiScale")).abs() > 0.001 {

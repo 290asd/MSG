@@ -6,6 +6,7 @@ mod clipboard;
 mod downloads;
 mod favorites;
 mod files;
+mod gamepad;
 mod glass;
 mod hotkeys;
 mod hydrus;
