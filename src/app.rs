@@ -426,6 +426,8 @@ pub struct App {
     artist: Option<ArtistPage>,
     /// Beta (120): the command palette, while it is open.
     palette: Option<Palette>,
+    /// Beta (83): the user's e621 sets as pools page cards, once asked for (empty while they are on their way).
+    pub e621_sets: Option<Vec<Value>>,
     /// Beta (131): PuryFi's state as last seen.
     puryfi_seen: super::puryfi::Status,
     /// Beta (55, 56): what has been looked at in the slideshow, when it was last changed (it is written now and then),
@@ -528,8 +530,8 @@ pub struct App {
     pub hover_motion: Option<(String, f64)>,
     pub preview_video: Option<String>,
     /// The saved searches' and the history's covers by `sites|tags`; each is asked once, when its card is on the screen.
-    covers: HashMap<String, Slide>,
-    covers_asked: std::collections::HashSet<String>,
+    pub covers: HashMap<String, Slide>,
+    pub covers_asked: std::collections::HashSet<String>,
     /// The first card's key, for the picture under the window.
     first_cover: String,
     pub video_error: Option<String>,
@@ -590,6 +592,7 @@ impl App {
             second: SecondScreen::default(),
             artist: None,
             palette: None,
+            e621_sets: None,
             puryfi_seen: super::puryfi::Status::Off,
             viewed: super::viewed::Viewed::load(),
             viewed_changed: None,
@@ -1565,6 +1568,7 @@ impl App {
                         artist.links = links;
                     }
                 }
+                Msg::Sets(sets) => self.e621_sets = Some(sets),
                 Msg::Deleted { checked, deleted } => {
                     let count = self.fav.set_deleted(&checked, &deleted);
                     self.fav.save(&self.store);

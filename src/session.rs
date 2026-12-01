@@ -108,6 +108,30 @@ pub enum Msg {
     Follow { names: Vec<String>, unknown: Vec<String>, error: Option<String> },
     /// An artist's own pages, as their site lists them (beta 29).
     ArtistLinks { name: String, links: Vec<String> },
+    /// The user's e621 sets as the pools page's cards (beta 83).
+    Sets(Vec<Value>),
+}
+
+/// Beta (83): the e621 sets of `login` (the public ones; with the API key, the private ones too), as cards for the
+/// pools page: `{id, name, count, set: true}`.
+pub fn e621_sets(engine: &Engine, tx: Sender<Msg>, login: String) {
+    if engine.store.flag("offlineMode") {
+        return;
+    }
+    let engine = engine.clone();
+    engine.rt.clone().spawn(async move {
+        let url = format!("https://e621.net/post_sets.json?search%5Bcreator_name%5D={}&limit=320", urlencoding::encode(&login));
+        let sets = match net::get_text(&engine.client, &engine.store, &url).await {
+            Ok(body) => serde_json::from_str::<Value>(&body).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(),
+            Err(e) => {
+                let _ = tx.send(Msg::Notice(format!("e621's sets: {e}")));
+                vec![]
+            }
+        };
+        let cards = sets.iter().filter_map(|s| Some(serde_json::json!({"id": s["id"].as_u64()?, "name": s["name"].as_str()?, "count": s["post_count"].as_u64().unwrap_or(0), "set": true})));
+        let _ = tx.send(Msg::Sets(cards.collect()));
+        engine.wake();
+    });
 }
 
 /// Beta (29): the artist's own pages, as e621 and Danbooru list them: the active ones, web addresses only.

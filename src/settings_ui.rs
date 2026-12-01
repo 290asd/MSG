@@ -57,6 +57,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Sites & accounts", "betaMirrors","Other addresses for sites (mirrors), for a site that can't be reached at its own"),
     ("Sites & accounts", "betaE926", "e621 as e926: its safe-only twin, with the same accounts and favorites"),
     ("Favorites", "betaDeleted", "Favorites deleted on e621: checked from Settings › Favorites, marked, and shown alone from the site menu"),
+    ("Favorites", "betaE621Sets", "Your e621 sets on the Pools page, after the saved pools (by your e621 username; the private ones with your API key)"),
     ("Favorites", "betaCollections", "Collections: named lists of your favorites, from the side panel and the favorites' menu"),
     ("Favorites", "betaStats", "Your favorites in numbers (Settings › Favorites): the months and the commonest artists, characters, species and tags"),
     ("Favorites", "betaPoolPages", "New pages in saved pools: +3 on the pool's cover, until it is opened"),
@@ -1269,6 +1270,17 @@ impl App {
     pub fn pools_page(&mut self, ui: &mut egui::Ui) {
         let words: Vec<String> = self.pool_filter.to_lowercase().split_whitespace().map(String::from).collect();
         let mut pools = super::session::saved_pools(&self.store);
+        // Beta (83): the user's e621 sets after the pools, asked for once a run.
+        let login = self.text("e621Login");
+        if self.flag("betaE621Sets") && !login.trim().is_empty() {
+            match &self.e621_sets {
+                Some(sets) => pools.extend(sets.iter().cloned()),
+                None => {
+                    self.e621_sets = Some(vec![]);
+                    super::session::e621_sets(&self.engine, self.tx.clone(), login.trim().to_string());
+                }
+            }
+        }
         pools.retain(|p| {
             let name = p["name"].as_str().unwrap_or("").to_lowercase();
             words.iter().all(|w| name.contains(w.as_str()))
@@ -1287,7 +1299,7 @@ impl App {
         let width = rect.width() - 16.0;
         let columns = ((width + POOL_GAP) / (POOL_TILE.x + POOL_GAP)).floor().max(1.0) as usize;
         let margin = ((width + POOL_GAP - columns as f32 * (POOL_TILE.x + POOL_GAP)) / 2.0).max(0.0);
-        let (mut go, mut remove) = (None, None);
+        let (mut go, mut remove, mut ask) = (None, None, vec![]);
         ui.spacing_mut().item_spacing = Vec2::splat(POOL_GAP);
         egui::ScrollArea::vertical().id_salt("pools").auto_shrink(false).show_rows(ui, POOL_TILE.y, pools.len().div_ceil(columns), |ui, rows| {
             for row in pools.chunks(columns).skip(rows.start).take(rows.len()) {
@@ -1296,11 +1308,21 @@ impl App {
                     for pool in row {
                         let id = pool["id"].as_u64().unwrap_or(0);
                         let name = pool["name"].as_str().unwrap_or("?");
+                        // Beta (83): an e621 set, its cover the first post of its search (as a saved search's).
+                        let set = pool["set"] == true;
                         let (tile, response) = ui.allocate_exact_size(POOL_TILE, egui::Sense::click());
                         let cover_rect = egui::Rect::from_min_size(tile.min, Vec2::new(POOL_TILE.x, POOL_COVER));
                         let hovered = ui.rect_contains_pointer(tile);
                         ui.painter().rect_filled(cover_rect, 6.0, ui.visuals().extreme_bg_color);
-                        let cover = super::downloads::display_url(&self.copies, pool["cover"].as_str().unwrap_or(""));
+                        let cover = if set {
+                            let key = format!("E621|set:{id}");
+                            if !self.flag("offlineMode") && self.covers_asked.insert(key.clone()) {
+                                ask.push((key.clone(), id));
+                            }
+                            self.covers.get(&key).map_or(String::new(), |s| s.preview_file_url.clone())
+                        } else {
+                            super::downloads::display_url(&self.copies, pool["cover"].as_str().unwrap_or(""))
+                        };
                         self.media.request(&self.engine, &cover);
                         if let Some(State::Ready(p)) = self.media.get(&cover) {
                             super::app::paint_fit(ui, cover_rect, &p.frames[0].texture, p.size, 1.0, 6.0);
@@ -1313,10 +1335,11 @@ impl App {
                         job.wrap.max_rows = 2;
                         let galley = ui.painter().layout_job(job);
                         ui.painter().galley(egui::pos2(tile.left(), cover_rect.bottom() + 6.0), galley, ui.visuals().text_color());
-                        let pages = format!("{} pages", pool["count"].as_u64().unwrap_or(0));
+                        let count = pool["count"].as_u64().unwrap_or(0);
+                        let pages = if set { format!("e621 set · {count} posts") } else { format!("{count} pages") };
                         ui.painter().text(tile.left_bottom(), egui::Align2::LEFT_BOTTOM, pages, egui::FontId::proportional(12.0), egui::Color32::GRAY);
                         // Beta (31): pages that came after it was saved or last opened.
-                        let new = self.pool_counts.get(&id).map_or(0, |now| now.saturating_sub(pool["count"].as_u64().unwrap_or(0) as usize));
+                        let new = if set { 0 } else { self.pool_counts.get(&id).map_or(0, |now| now.saturating_sub(count as usize)) };
                         if new > 0 {
                             let text = format!("+{new}");
                             let width = 14.0 + 7.5 * text.len() as f32;
@@ -1324,19 +1347,33 @@ impl App {
                             ui.painter().rect_filled(at, theme::RADIUS_S, tok(ui.ctx()).accent);
                             ui.painter().text(at.center(), egui::Align2::CENTER_CENTER, text, theme::semibold(12.5), egui::Color32::BLACK);
                         }
-                        if hovered {
+                        if hovered && !set {
                             let corner = egui::Rect::from_min_size(egui::pos2(cover_rect.right() - 30.0, cover_rect.top() + 6.0), Vec2::splat(24.0));
                             if ui.put(corner, egui::Button::new("×")).on_hover_text("Remove from the saved pools").clicked() {
                                 remove = Some(id);
                             }
                         }
                         if response.on_hover_text(name).clicked() {
-                            go = Some(id);
+                            go = Some((id, set));
                         }
                     }
                 });
             }
         });
+        for (key, id) in ask {
+            let (engine, tx) = (self.engine.clone(), self.tx.clone());
+            self.engine.rt.spawn(async move {
+                if let Some(slide) = super::session::first_slide(&engine, vec![Site::E621], &format!("set:{id}")).await {
+                    let _ = tx.send(super::session::Msg::Cover { key, slide: Box::new(slide) });
+                    engine.wake();
+                }
+            });
+        }
+        if let Some((id, true)) = go {
+            self.start_search_on(&format!("set:{id}"), Some(Site::E621));
+            return;
+        }
+        let go = go.map(|(id, _)| id);
         if let Some(id) = remove {
             let mut all: Vec<Value> = self.store.get("savedPools").and_then(|v| v.as_array().cloned()).unwrap_or_default();
             all.retain(|p| p["id"].as_u64() != Some(id));
