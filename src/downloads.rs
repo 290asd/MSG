@@ -396,6 +396,33 @@ pub async fn e621_json(engine: &Engine, path_and_query: &str) -> Result<Value, S
     Ok(if path_and_query.starts_with("/posts.json") { super::sites::e621_old_posts(answer) } else { answer })
 }
 
+/// A change on the e621 account (a POST or DELETE with a form): with the login, in e621's turn, to e621 itself (not
+/// e926 or a mirror). The answer as JSON (null when there is none). An error says what went wrong, without the address.
+pub async fn e621_send(engine: &Engine, method: reqwest::Method, path: &str, form: &[(&str, String)]) -> Result<Value, String> {
+    let store = &engine.store;
+    if store.flag("offlineMode") {
+        return Err("offline mode is on".into());
+    }
+    let (Some(login), Some(key)) = (store.string("e621Login"), store.string("e621ApiKey")) else {
+        return Err("your e621 username and API key are needed (Settings › Sites & accounts)".into());
+    };
+    let url = format!("https://e621.net{path}");
+    net::turn(&url).await;
+    let response = engine.client.request(method, &url).form(form).basic_auth(login, Some(key)).timeout(Duration::from_secs(30)).send().await.map_err(|_| "e621 couldn't be reached".to_string())?;
+    let status = response.status().as_u16();
+    if net::is_challenge(response.headers()) {
+        return Err(net::CHALLENGE.into());
+    }
+    let body = response.bytes().await.unwrap_or_default();
+    let answer: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    match status {
+        200..=299 => Ok(answer),
+        401 | 403 => Err(format!("e621 didn't accept the username and API key ({status})")),
+        // e621 tells why in {"message": …} or {"reason": …}.
+        _ => Err(answer["message"].as_str().or(answer["reason"].as_str()).map_or_else(|| format!("e621 error {status}"), String::from)),
+    }
+}
+
 struct Job {
     url: String,
     path: PathBuf,

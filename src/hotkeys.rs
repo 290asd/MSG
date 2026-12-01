@@ -15,7 +15,7 @@ pub struct Action {
     pub defaults: &'static [u32],
 }
 
-pub const ACTIONS: [Action; 29] = [
+pub const ACTIONS: [Action; 31] = [
     Action { id: "previous", label: "Previous", defaults: &[37, 65] },
     Action { id: "next", label: "Next", defaults: &[39, 68] },
     Action { id: "back10", label: "Back 10", defaults: &[87] },
@@ -46,6 +46,8 @@ pub const ACTIONS: [Action; 29] = [
     Action { id: "present", label: "Present: only safe posts, nothing over them, the other keys locked", defaults: &[116] },
     Action { id: "palette", label: "Command palette: actions, pages and saved searches by name", defaults: &[CTRL + 75] },
     Action { id: "wallpaper", label: "The picture as the desktop's wallpaper", defaults: &[66] },
+    Action { id: "voteUp", label: "Vote up on e621", defaults: &[] },
+    Action { id: "voteDown", label: "Vote down on e621", defaults: &[] },
 ];
 
 /// Beta (112): a key with several actions does the picture's own first and moves to another picture last, so a key
@@ -64,6 +66,7 @@ pub fn beta_of(id: &str) -> Option<&'static str> {
         "present" => Some("betaPresent"),
         "palette" => Some("betaPalette"),
         "wallpaper" => Some("betaWallpaper"),
+        "voteUp" | "voteDown" => Some("betaE621Votes"),
         _ => None,
     }
 }

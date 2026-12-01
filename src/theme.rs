@@ -55,6 +55,8 @@ pub mod icon {
     pub const FOLDER: char = '\u{e247}';
     pub const BOOK_DOWN: char = '\u{e3ee}';
     pub const WALLPAPER: char = '\u{e44b}';
+    pub const THUMBS_UP: char = '\u{e18a}';
+    pub const THUMBS_DOWN: char = '\u{e189}';
 }
 
 /// The colours of a theme.

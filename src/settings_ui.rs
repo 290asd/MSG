@@ -26,6 +26,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Home", "betaFollowImport", "Follow many at once: paste a list of artists or tags (Home › Following)"),
     ("Home", "betaHotDays", "Hottest of earlier days, weeks …: ◀ and ▶ by the Hottest switch"),
     ("Home", "betaFollowTools", "Following: find, sort A–Z, and pause a followed search (kept on the list, but not read)"),
+    ("Home", "betaE621Follows", "What you follow on e621 into the reading list (tag subscriptions and saved searches), and Follow can subscribe there too (needs your e621 login)"),
     ("Home", "betaTray", "New posts as Windows notifications, and MSG's icon in the notification area: minimized, MSG waits there"),
     ("Home", "betaThrowback", "Throwback: the front page mosaic starts with favorites posted on this day in earlier years, or one old favorite"),
     ("Search", "betaSeen", "Seen posts and a history: what was looked at in the slideshow is dimmed in mosaics, and History in the side bar"),
@@ -59,7 +60,8 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Sites & accounts", "betaMirrors","Other addresses for sites (mirrors), for a site that can't be reached at its own"),
     ("Sites & accounts", "betaE926", "e621 as e926: its safe-only twin, with the same accounts and favorites"),
     ("Favorites", "betaDeleted", "Favorites deleted on e621: checked from Settings › Favorites, marked, and shown alone from the site menu"),
-    ("Favorites", "betaE621Sets", "Your e621 sets on the Pools page, after the saved pools (by your e621 username; the private ones with your API key)"),
+    ("Favorites", "betaE621Sets", "Your e621 sets on the Pools page, after the saved pools, and in the side panel to put the post in a set or take it out (needs your e621 login)"),
+    ("Favorites", "betaE621Votes", "Vote posts up or down on e621 from the side panel (needs your e621 login)"),
     ("Favorites", "betaCollections", "Collections: named lists of your favorites, from the side panel and the favorites' menu"),
     ("Favorites", "betaStats", "Your favorites in numbers (Settings › Favorites): the months and the commonest artists, characters, species and tags"),
     ("Favorites", "betaPoolPages", "New pages in saved pools: +3 on the pool's cover, until it is opened"),
@@ -1124,6 +1126,19 @@ impl App {
                 }
                 theme::note(ui, "While MSG runs. The picture is kept in MSG's local folder (wallpaper-a or -b), as Windows needs a file; a gif gives its first frame.");
             }
+            // Beta (16, 17): what is followed on e621, brought in on a click; Follow may subscribe there too.
+            "betaE621Follows" if on => {
+                theme::row(ui, "Your e621 tag subscriptions and saved searches into the reading list (on e621)", |ui| {
+                    if theme::button(ui, "Bring in").clicked() {
+                        if self.store.string("e621Login").is_some() && self.store.string("e621ApiKey").is_some() {
+                            super::session::e621_follows(&self.engine, self.tx.clone());
+                        } else {
+                            self.notice("Your e621 username and API key are needed (Settings › Sites & accounts).");
+                        }
+                    }
+                });
+                self.check(ui, "e621SubscribeOnFollow", "Follow subscribes to a tag on e621 too, and stopping it unsubscribes");
+            }
             // Beta (23): the icon and the background reading start and stop with the switch.
             "betaTray" => {
                 if changed {
@@ -1514,7 +1529,7 @@ impl App {
         if names.is_empty() {
             self.notice("Nothing new to follow.");
         } else if !e621 || names.iter().all(|n| self.follow_unknown.contains(n)) {
-            let added = self.follow_all(&names);
+            let added = self.follow_all(&names, None);
             self.notice(format!("Following {added} more."));
             (self.follow_box, self.follow_unknown) = (String::new(), vec![]);
         } else {

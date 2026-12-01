@@ -110,6 +110,96 @@ pub enum Msg {
     ArtistLinks { name: String, links: Vec<String> },
     /// The user's e621 sets as the pools page's cards (beta 83).
     Sets(Vec<Value>),
+    /// What is followed on e621 (beta 16, 17): the searches to follow, and why e621 couldn't be read.
+    E621Follows { names: Vec<String>, error: Option<String> },
+    /// Beta (83): the user's own and kept e621 sets (id, name), for the side panel.
+    MySets(Vec<(u64, String)>),
+    /// Beta (83): the e621 post's sets among the user's (post id → set ids).
+    PostSets { post: String, sets: Vec<u64> },
+}
+
+/// Beta (16, 17): what is followed on e621 (with the login): the tag subscriptions and the saved searches (not the
+/// one that stands for the subscriptions), as searches to follow there, each once.
+pub fn e621_follows(engine: &Engine, tx: Sender<Msg>) {
+    let engine = engine.clone();
+    engine.rt.clone().spawn(async move {
+        use super::downloads::e621_json;
+        let (mut names, mut error): (Vec<String>, Option<String>) = (vec![], None);
+        match e621_json(&engine, "/tag_subscriptions.json").await {
+            Ok(list) => names.extend(list.as_array().into_iter().flatten().filter_map(|s| s["tag_name"].as_str()).map(String::from)),
+            Err(e) => error = Some(e),
+        }
+        match e621_json(&engine, "/saved_searches.json").await {
+            Ok(list) => names.extend(list.as_array().into_iter().flatten().filter(|s| s["is_subscription"] != true).filter_map(|s| s["query"].as_str()).map(|q| q.trim().to_string())),
+            Err(e) => error = error.or(Some(e)),
+        }
+        let mut seen = HashSet::new();
+        names.retain(|n| !n.is_empty() && seen.insert(n.clone()));
+        let _ = tx.send(Msg::E621Follows { names, error });
+        engine.wake();
+    });
+}
+
+/// Beta (83): the user's own and kept e621 sets (id, name) from `/post_sets/for_select.json`:
+/// {"Owned": [[name, id] …], "Maintained": [[name, id] …]}.
+pub fn parse_my_sets(answer: &Value) -> Vec<(u64, String)> {
+    ["Owned", "Maintained"].iter().filter_map(|group| answer[group].as_array()).flatten().filter_map(|pair| Some((pair[1].as_u64()?, pair[0].as_str()?.to_string()))).collect()
+}
+
+/// Beta (83): the user's own and kept e621 sets, for the side panel (needs the login).
+pub fn my_sets(engine: &Engine, tx: Sender<Msg>) {
+    let engine = engine.clone();
+    engine.rt.clone().spawn(async move {
+        let sets = match super::downloads::e621_json(&engine, "/post_sets/for_select.json").await {
+            Ok(answer) => parse_my_sets(&answer),
+            Err(e) => {
+                let _ = tx.send(Msg::Notice(format!("Couldn't read your e621 sets: {e}.")));
+                vec![]
+            }
+        };
+        let _ = tx.send(Msg::MySets(sets));
+        engine.wake();
+    });
+}
+
+/// Beta (83): the sets an e621 post is in (those the login can see).
+pub fn post_sets(engine: &Engine, tx: Sender<Msg>, post: String) {
+    let engine = engine.clone();
+    engine.rt.clone().spawn(async move {
+        let sets = super::downloads::e621_json(&engine, &format!("/post_sets.json?post_id={post}")).await.ok();
+        let sets = sets.as_ref().and_then(Value::as_array).into_iter().flatten().filter_map(|s| s["id"].as_u64()).collect();
+        let _ = tx.send(Msg::PostSets { post, sets });
+        engine.wake();
+    });
+}
+
+/// Beta (16): one tag subscribed on e621 (or no longer: its subscription found by name and taken away). Only a
+/// failure is told.
+pub fn e621_subscribe(engine: &Engine, tx: Sender<Msg>, tag: String, on: bool) {
+    let engine = engine.clone();
+    engine.rt.clone().spawn(async move {
+        use super::downloads::{e621_json, e621_send};
+        use reqwest::Method;
+        let done = if on {
+            e621_send(&engine, Method::POST, "/tag_subscriptions.json", &[("tag_names", tag.clone())]).await.and_then(|answer| match answer["skipped"].as_array().and_then(|s| s.first()) {
+                Some(skipped) => Err(skipped["reason"].as_str().unwrap_or("e621 skipped it").to_string()),
+                None => Ok(()),
+            })
+        } else {
+            match e621_json(&engine, "/tag_subscriptions.json").await {
+                Ok(list) => match list.as_array().into_iter().flatten().find(|s| s["tag_name"].as_str() == Some(tag.as_str())).and_then(|s| s["id"].as_u64()) {
+                    Some(id) => e621_send(&engine, Method::DELETE, &format!("/tag_subscriptions/{id}.json"), &[]).await.map(|_| ()),
+                    None => Ok(()),
+                },
+                Err(e) => Err(e),
+            }
+        };
+        if let Err(e) = done {
+            let verb = if on { "subscribe to" } else { "unsubscribe from" };
+            let _ = tx.send(Msg::Notice(format!("Couldn't {verb} {} on e621: {e}.", tag.replace('_', " "))));
+            engine.wake();
+        }
+    });
 }
 
 /// Beta (23): the reading list's first page now, read as the front page reads it: each post's time and the followed
@@ -875,6 +965,13 @@ pub fn parse_pool(body: &str) -> Option<Pool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn your_e621_sets_for_the_side_panel() {
+        let answer: Value = serde_json::from_str(r#"{"Owned":[["My comics",12],["Sky",3]],"Maintained":[["Shared",40]]}"#).unwrap();
+        assert_eq!(parse_my_sets(&answer), [(12, "My comics".to_string()), (3, "Sky".into()), (40, "Shared".into())]);
+        assert!(parse_my_sets(&Value::Null).is_empty());
+    }
 
     #[test]
     fn new_posts_are_counted_with_their_followed_searches() {

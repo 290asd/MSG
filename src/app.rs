@@ -428,6 +428,9 @@ pub struct App {
     palette: Option<Palette>,
     /// Beta (83): the user's e621 sets as pools page cards, once asked for (empty while they are on their way).
     pub e621_sets: Option<Vec<Value>>,
+    /// Beta (83): the user's own and kept e621 sets (id, name) for the side panel, and which of them each post is in.
+    my_sets: Option<Vec<(u64, String)>>,
+    post_sets: HashMap<String, Vec<u64>>,
     /// Beta (131): PuryFi's state as last seen.
     puryfi_seen: super::puryfi::Status,
     /// Beta (55, 56): what has been looked at in the slideshow, when it was last changed (it is written now and then),
@@ -593,6 +596,8 @@ impl App {
             artist: None,
             palette: None,
             e621_sets: None,
+            my_sets: None,
+            post_sets: HashMap::new(),
             puryfi_seen: super::puryfi::Status::Off,
             viewed: super::viewed::Viewed::load(),
             viewed_changed: None,
@@ -1482,11 +1487,17 @@ impl App {
         let before = list.len();
         list.retain(|e| e["tags"].as_str() != Some(tags));
         ignored.retain(|t| t.as_str() != Some(tags));
-        if list.len() == before {
-            let sites: Vec<&str> = only.map_or_else(|| session::ticked_sites(&self.store), |s| vec![s]).iter().map(|s| s.id()).collect();
-            list.push(json!({"tags": tags, "sites": sites}));
+        let follow = list.len() == before;
+        let sites = only.map_or_else(|| session::ticked_sites(&self.store), |s| vec![s]);
+        if follow {
+            list.push(json!({"tags": tags, "sites": sites.iter().map(|s| s.id()).collect::<Vec<_>>()}));
         } else {
             ignored.push(json!(tags));
+        }
+        // Beta (16): a one-tag search on e621 is (un)subscribed there too.
+        let one_tag = !tags.is_empty() && !tags.contains(char::is_whitespace) && !tags.contains(':') && !tags.starts_with(['-', '~']);
+        if one_tag && sites.contains(&Site::E621) && self.flag("betaE621Follows") && self.flag("e621SubscribeOnFollow") {
+            session::e621_subscribe(&self.engine, self.tx.clone(), tags.to_string(), follow);
         }
         self.set("readingList", Value::Array(list));
         self.set("readingListIgnored", Value::Array(ignored));
@@ -1505,11 +1516,11 @@ impl App {
     }
 
     /// Follows these searches (on the ticked sites), those not followed yet. Returns how many.
-    pub fn follow_all(&mut self, names: &[String]) -> usize {
+    pub fn follow_all(&mut self, names: &[String], only: Option<Site>) -> usize {
         self.home_kept = None;
         let mut list: Vec<Value> = self.store.get("readingList").and_then(|v| v.as_array().cloned()).unwrap_or_default();
         let mut ignored: Vec<Value> = self.store.get("readingListIgnored").and_then(|v| v.as_array().cloned()).unwrap_or_default();
-        let sites: Vec<&str> = session::ticked_sites(&self.store).iter().map(|s| s.id()).collect();
+        let sites: Vec<&str> = only.map_or_else(|| session::ticked_sites(&self.store), |s| vec![s]).iter().map(|s| s.id()).collect();
         let before = list.len();
         for name in names {
             if !list.iter().any(|e| e["tags"].as_str() == Some(name)) {
@@ -1596,13 +1607,25 @@ impl App {
                     }
                 }
                 Msg::Sets(sets) => self.e621_sets = Some(sets),
+                Msg::E621Follows { names, error } => {
+                    let added = self.follow_all(&names, Some(Site::E621));
+                    self.notice(match error {
+                        Some(e) if names.is_empty() => format!("Couldn't read what you follow on e621: {e}."),
+                        Some(e) => format!("Following {added} more from e621 ({} there); part couldn't be read: {e}.", names.len()),
+                        None => format!("Following {added} more from e621 ({} there).", names.len()),
+                    });
+                }
+                Msg::MySets(sets) => self.my_sets = Some(sets),
+                Msg::PostSets { post, sets } => {
+                    self.post_sets.insert(post, sets);
+                }
                 Msg::Deleted { checked, deleted } => {
                     let count = self.fav.set_deleted(&checked, &deleted);
                     self.fav.save(&self.store);
                     self.notice(format!("{count} of your e621 favorites are deleted on e621."));
                 }
                 Msg::Follow { names, unknown, error } => {
-                    let added = self.follow_all(&names);
+                    let added = self.follow_all(&names, None);
                     self.notice(match &error {
                         Some(e) => format!("Couldn't check the names on e621 ({e}). They are in the box; Follow again follows them anyway."),
                         None if unknown.is_empty() => format!("Following {added} more."),
@@ -1879,6 +1902,50 @@ impl App {
         });
     }
 
+    /// Beta (84): the e621 post on the screen voted up (1) or down (-1); the same vote again takes it back.
+    pub fn vote(&self, score: i32) {
+        let Some(slide) = self.current_ref().filter(|s| s.site_id == "E621") else { return };
+        let (engine, tx, id) = (self.engine.clone(), self.tx.clone(), super::slide::id_text(&slide.id));
+        self.engine.rt.spawn(async move {
+            let path = format!("/posts/{id}/votes.json");
+            let text = match super::downloads::e621_send(&engine, reqwest::Method::POST, &path, &[("score", score.to_string())]).await {
+                Ok(answer) => {
+                    let now = answer["score"].as_i64().unwrap_or(0);
+                    match answer["our_score"].as_i64() {
+                        Some(0) => format!("Your vote is taken back: the score is {now}."),
+                        Some(s) if s > 0 => format!("Voted up: the score is {now}."),
+                        _ => format!("Voted down: the score is {now}."),
+                    }
+                }
+                Err(e) => format!("Couldn't vote on e621: {e}."),
+            };
+            let _ = tx.send(Msg::Notice(text));
+            engine.wake();
+        });
+    }
+
+    /// Beta (83): the e621 post put in one of the user's sets, or taken out.
+    fn toggle_in_set(&self, set: u64, post: String, add: bool) {
+        let (engine, tx) = (self.engine.clone(), self.tx.clone());
+        let mut sets = self.post_sets.get(&post).cloned().unwrap_or_default();
+        self.engine.rt.spawn(async move {
+            let path = format!("/post_sets/{set}/{}.json", if add { "add_posts" } else { "remove_posts" });
+            match super::downloads::e621_send(&engine, reqwest::Method::POST, &path, &[("post_ids[]", post.clone())]).await {
+                Ok(_) => {
+                    sets.retain(|s| *s != set);
+                    if add {
+                        sets.push(set);
+                    }
+                    let _ = tx.send(Msg::PostSets { post, sets });
+                }
+                Err(e) => {
+                    let _ = tx.send(Msg::Notice(format!("Couldn't change the e621 set: {e}.")));
+                }
+            }
+            engine.wake();
+        });
+    }
+
     /// Beta (123): the slide on the screen as the desktop's wallpaper (not a video).
     pub fn set_wallpaper(&self) {
         let Some(slide) = self.current_ref() else { return };
@@ -2026,6 +2093,8 @@ impl App {
             "present" => self.present(ctx),
             "palette" => self.palette = if self.palette.is_some() { None } else { Some(Palette::default()) },
             "wallpaper" if !self.covered() => self.set_wallpaper(),
+            "voteUp" if !self.covered() => self.vote(1),
+            "voteDown" if !self.covered() => self.vote(-1),
             "openHistory" => self.open_history(),
             "unfave" if !self.covered() => self.unfave_now(),
             "undoUnfave" if !self.covered() => self.undo_unfave(),
@@ -3144,6 +3213,15 @@ impl App {
             if self.flag("betaWallpaper") && theme::icon_button(ui, icon::WALLPAPER, "Make it the desktop's wallpaper", false).clicked() {
                 self.set_wallpaper();
             }
+            // Beta (84): voting on e621.
+            if self.flag("betaE621Votes") && self.current_ref().is_some_and(|s| s.site_id == "E621") {
+                if theme::icon_button(ui, icon::THUMBS_UP, "Vote up on e621 (again: take it back)", false).clicked() {
+                    self.vote(1);
+                }
+                if theme::icon_button(ui, icon::THUMBS_DOWN, "Vote down on e621 (again: take it back)", false).clicked() {
+                    self.vote(-1);
+                }
+            }
             // Beta (90): the pool being read, as one file.
             if let Some(id) = self.pool_being_read().filter(|_| self.flag("betaPoolCbz")) {
                 if theme::icon_button(ui, icon::BOOK_DOWN, "Save the whole pool as one CBZ file, which comic readers open", false).clicked() {
@@ -3238,6 +3316,21 @@ impl App {
         let mut link: Option<(String, bool)> = None;
         let collections = if self.flag("betaCollections") { Some(self.collections()) } else { None };
         let (mut toggled, mut added) = (None, false);
+        // Beta (83): the user's e621 sets, those this post is in lit; asked for once, and once a post.
+        let post = super::slide::id_text(&slide.id);
+        let sets = (self.flag("betaE621Sets") && slide.site_id == "E621" && self.store.string("e621Login").is_some()).then(|| {
+            if self.my_sets.is_none() {
+                self.my_sets = Some(vec![]);
+                session::my_sets(&self.engine, self.tx.clone());
+            }
+            if !self.post_sets.contains_key(&post) {
+                self.post_sets.insert(post.clone(), vec![]);
+                session::post_sets(&self.engine, self.tx.clone(), post.clone());
+            }
+            let has = self.post_sets.get(&post).cloned().unwrap_or_default();
+            self.my_sets.clone().unwrap_or_default().into_iter().map(|(id, name)| (id, name, has.contains(&id))).collect::<Vec<_>>()
+        });
+        let mut set_toggled = None;
         egui::ScrollArea::vertical().id_salt("tags").auto_shrink(false).show(ui, |ui| {
             let t = tok(ui.ctx());
             for (glyph, label, target, search) in &links {
@@ -3264,6 +3357,17 @@ impl App {
                 });
                 ui.add_space(theme::S2);
             }
+            if let Some(sets) = sets.as_ref().filter(|s| !s.is_empty()) {
+                ui.label(RichText::new("E621 SETS").font(theme::medium(10.5)).color(t.muted));
+                ui.horizontal_wrapped(|ui| {
+                    for (id, name, has) in sets {
+                        if theme::chip(ui, &name.replace('_', " "), *has).on_hover_text(if *has { "In this set: a click takes it out" } else { "A click puts it in this set" }).clicked() {
+                            set_toggled = Some((*id, !*has));
+                        }
+                    }
+                });
+                ui.add_space(theme::S2);
+            }
             let groups = super::slide::tag_groups(slide);
             for (category, tags) in groups {
                 if !category.is_empty() {
@@ -3283,6 +3387,9 @@ impl App {
         }
         if let Some(name) = toggled {
             self.toggle_in_collection(&name, slide);
+        }
+        if let Some((set, add)) = set_toggled {
+            self.toggle_in_set(set, post, add);
         }
         // A new collection, with this post in it.
         if added {
