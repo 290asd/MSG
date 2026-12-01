@@ -713,6 +713,9 @@ impl App {
         if app.flag("betaTray") {
             app.start_tray();
         }
+        if app.flag("betaWallpaper") {
+            media::rotate_wallpaper(app.engine.clone());
+        }
         let (limit, max_age) = (media::disk_limit(&app.store), media::disk_max_age(&app.store));
         std::thread::spawn(move || media::trim_disk_cache(limit, max_age));
         app.downloader.schedule(Duration::from_secs(15));
@@ -1876,6 +1879,23 @@ impl App {
         });
     }
 
+    /// Beta (123): the slide on the screen as the desktop's wallpaper (not a video).
+    pub fn set_wallpaper(&self) {
+        let Some(slide) = self.current_ref() else { return };
+        if slide.media_type == MediaType::Video {
+            let _ = self.tx.send(Msg::Notice("A video can't be the wallpaper.".into()));
+            return;
+        }
+        let (engine, tx, url) = (self.engine.clone(), self.tx.clone(), self.copies_or(&slide.file_url));
+        self.engine.rt.spawn(async move {
+            let _ = tx.send(Msg::Notice(match media::set_wallpaper(&engine, &url).await {
+                Ok(()) => "It is your wallpaper now.".into(),
+                Err(e) => format!("Couldn't set the wallpaper: {e}"),
+            }));
+            engine.wake();
+        });
+    }
+
     fn toggle_tag_search(&mut self, tag: &str) {
         let add = self.text("tagClick") == "add";
         if self.mode == Mode::Favorites {
@@ -2005,6 +2025,7 @@ impl App {
             "showInFolder" if !self.covered() => self.show_in_folder(),
             "present" => self.present(ctx),
             "palette" => self.palette = if self.palette.is_some() { None } else { Some(Palette::default()) },
+            "wallpaper" if !self.covered() => self.set_wallpaper(),
             "openHistory" => self.open_history(),
             "unfave" if !self.covered() => self.unfave_now(),
             "undoUnfave" if !self.covered() => self.undo_unfave(),
@@ -3119,6 +3140,9 @@ impl App {
             }
             if self.flag("betaShuffle") && theme::icon_button(ui, icon::SHUFFLE, "Shuffle the rest of the list", false).clicked() {
                 self.shuffle();
+            }
+            if self.flag("betaWallpaper") && theme::icon_button(ui, icon::WALLPAPER, "Make it the desktop's wallpaper", false).clicked() {
+                self.set_wallpaper();
             }
             // Beta (90): the pool being read, as one file.
             if let Some(id) = self.pool_being_read().filter(|_| self.flag("betaPoolCbz")) {

@@ -54,6 +54,7 @@ pub mod icon {
     pub const LINK: char = '\u{e102}';
     pub const FOLDER: char = '\u{e247}';
     pub const BOOK_DOWN: char = '\u{e3ee}';
+    pub const WALLPAPER: char = '\u{e44b}';
 }
 
 /// The colours of a theme.

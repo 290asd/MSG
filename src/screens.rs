@@ -28,6 +28,18 @@ unsafe extern "system" {
     fn GetWindowThreadProcessId(window: isize, process: *mut u32) -> u32;
     fn GetWindowTextW(window: isize, text: *mut u16, max: i32) -> i32;
     fn SetWindowPos(window: isize, after: isize, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32;
+    fn SystemParametersInfoW(action: u32, param: u32, data: *mut std::ffi::c_void, ini: u32) -> i32;
+}
+
+/// Beta (123): this file as the desktop's wallpaper, kept for the next sign-in too.
+pub fn set_wallpaper(file: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    let mut path: Vec<u16> = file.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    // SPI_SETDESKWALLPAPER, saved and told to the other programs (SPIF_UPDATEINIFILE | SPIF_SENDWININICHANGE).
+    if unsafe { SystemParametersInfoW(0x14, 0, path.as_mut_ptr().cast(), 0x3) } == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(())
 }
 
 const MONITOR_DEFAULTTONEAREST: u32 = 2;

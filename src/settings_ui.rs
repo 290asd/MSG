@@ -39,6 +39,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Slideshow", "betaNotes", "Notes and translations over the picture (e621, Danbooru): the pointer over a box shows its text"),
     ("Slideshow", "betaScreensaver", "A screensaver: MSG.scr shows your favorites while the computer rests"),
     ("Slideshow", "betaSecondScreen", "Two screens: the mosaic in a window of its own on the other screen, following the slideshow (a click there shows that picture)"),
+    ("Slideshow", "betaWallpaper", "The picture as your desktop's wallpaper (B, or the side panel's button), and a random favorite there every so often"),
     ("Slideshow", "betaPresent","Presenting (F5): only posts their sites rated safe, in fullscreen with nothing over them; only ← → and Space work until F5 again"),
     ("Slideshow", "betaFitModes", "Ways to fit the picture: fill, width, height, own size, not larger (F and the side panel's button go through them)"),
     ("Slideshow", "betaTransitions", "Transitions: how the next picture comes in (follows the Animations speed, Settings › Appearance)"),
@@ -1107,6 +1108,21 @@ impl App {
                     self.set("downloadTemplate", json!(text));
                 }
                 theme::note(ui, "Words: {artist} {site} {id} {md5} {name} (the file's own) {ext} {date} {pool}. A / makes a folder.");
+            }
+            // Beta (123): turned on, or a new interval, starts the turning again (0 stops it).
+            "betaWallpaper" => {
+                if changed && on {
+                    super::media::rotate_wallpaper(self.engine.clone());
+                }
+                if !on {
+                    return;
+                }
+                let mut minutes = self.number("wallpaperMinutes");
+                if theme::row(ui, "A random favorite as the wallpaper every (minutes, 0 = never)", |ui| ui.add(egui::DragValue::new(&mut minutes).range(0.0..=1440.0)).changed()) {
+                    self.set("wallpaperMinutes", json!(minutes.round()));
+                    super::media::rotate_wallpaper(self.engine.clone());
+                }
+                theme::note(ui, "While MSG runs. The picture is kept in MSG's local folder (wallpaper-a or -b), as Windows needs a file; a gif gives its first frame.");
             }
             // Beta (23): the icon and the background reading start and stop with the switch.
             "betaTray" => {

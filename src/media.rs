@@ -210,6 +210,63 @@ pub async fn bytes(engine: &Engine, url: &str) -> Result<Vec<u8>, String> {
     censored(engine, bytes).await
 }
 
+/// Beta (123): a picture's bytes as a file Windows shows as the wallpaper, in `dir`: a JPEG or PNG as it is, anything
+/// else (a gif's first frame, WebP …) as PNG. Two names in turn, as Windows may keep showing a file it was given
+/// before; the other one goes.
+pub fn wallpaper_file(dir: &std::path::Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    let (ending, data) = match image::guess_format(bytes).map_err(|_| "not a picture".to_string())? {
+        image::ImageFormat::Jpeg => ("jpg", bytes.to_vec()),
+        image::ImageFormat::Png => ("png", bytes.to_vec()),
+        _ => {
+            let mut png = Vec::new();
+            image::load_from_memory(bytes).map_err(|e| e.to_string())?.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+            ("png", png)
+        }
+    };
+    let names = ["wallpaper-a", "wallpaper-b"];
+    let old: Vec<PathBuf> = names.iter().flat_map(|n| ["jpg", "png"].map(|e| dir.join(format!("{n}.{e}")))).filter(|p| p.exists()).collect();
+    let name = if old.iter().any(|p| p.file_stem().is_some_and(|s| s == names[0])) { names[1] } else { names[0] };
+    let path = dir.join(format!("{name}.{ending}"));
+    std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, data)).map_err(|e| e.to_string())?;
+    for gone in old.iter().filter(|p| **p != path) {
+        let _ = std::fs::remove_file(gone);
+    }
+    Ok(path)
+}
+
+/// Beta (123): the picture at `url` as the desktop's wallpaper (a file in MSG's local folder).
+pub async fn set_wallpaper(engine: &Engine, url: &str) -> Result<(), String> {
+    let bytes = bytes(engine, url).await?;
+    let dir = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("MSG");
+    tokio::task::spawn_blocking(move || wallpaper_file(&dir, &bytes).and_then(|file| super::screens::set_wallpaper(&file))).await.unwrap_or_else(|_| Err("it failed".into()))
+}
+
+/// Beta (123): the wallpaper's round: a new start or a stop ends the one before.
+static WALLPAPER_ROUND: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Beta (123): every `wallpaperMinutes` (0: never) a random favorite picture as the wallpaper, while MSG runs.
+pub fn rotate_wallpaper(engine: Engine) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let round = WALLPAPER_ROUND.fetch_add(1, SeqCst) + 1;
+    let _ = std::thread::Builder::new().name("wallpaper".into()).spawn(move || loop {
+        let minutes = engine.store.number("wallpaperMinutes");
+        if minutes <= 0.0 || !engine.store.flag("betaWallpaper") {
+            return;
+        }
+        for _ in 0..(minutes * 60.0) as u64 {
+            if WALLPAPER_ROUND.load(SeqCst) != round {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        let favorites = engine.store.get("personalListItems").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        let pictures: Vec<&str> = favorites.iter().filter(|f| f["mediaType"] != "VIDEO").filter_map(|f| f["fileUrl"].as_str()).collect();
+        if let Some(url) = rand::seq::SliceRandom::choose(pictures.as_slice(), &mut rand::thread_rng()) {
+            let _ = engine.rt.block_on(set_wallpaper(&engine, url));
+        }
+    });
+}
+
 /// Beta (131): with PuryFi censoring, a picture is shown only as it comes back from PuryFi.
 async fn censored(engine: &Engine, bytes: Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
     match bytes {
@@ -508,6 +565,27 @@ fn to_color(image: image::DynamicImage) -> ColorImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wallpaper_file_windows_can_show() {
+        let dir = std::env::temp_dir().join(format!("msg-wallpaper-test-{}", std::process::id()));
+        let picture = image::DynamicImage::new_rgb8(4, 3);
+        let encoded = |format| {
+            let mut bytes = Vec::new();
+            picture.write_to(&mut std::io::Cursor::new(&mut bytes), format).unwrap();
+            bytes
+        };
+        // A PNG as it is; the next one (a gif) takes the other name, as PNG, and the first one goes.
+        let first = wallpaper_file(&dir, &encoded(image::ImageFormat::Png)).unwrap();
+        assert!(first.ends_with("wallpaper-a.png"));
+        let second = wallpaper_file(&dir, &encoded(image::ImageFormat::Gif)).unwrap();
+        assert!(second.ends_with("wallpaper-b.png") && !first.exists());
+        assert_eq!(image::open(&second).unwrap().width(), 4);
+        let third = wallpaper_file(&dir, &encoded(image::ImageFormat::Jpeg)).unwrap();
+        assert!(third.ends_with("wallpaper-a.jpg") && !second.exists());
+        assert!(wallpaper_file(&dir, b"<html>").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn own_files_are_decoded_small() {
