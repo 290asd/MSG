@@ -64,9 +64,10 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Downloads & storage", "betaPoolCbz", "A pool as one CBZ file for comic readers: the side panel's book button while you read an e621 pool"),
     ("Downloads & storage", "betaSpeedLimit","A speed limit for downloads: the Download button, Download all and the offline copies together"),
     ("Hotkeys", "betaKeyCombos", "One key, several actions: the picture's own go first and moving to another picture last, so a key for Fave and Next faves the one on the screen"),
+    ("Hotkeys", "betaPalette", "Command palette (Ctrl+K): find an action, a page, a settings section or a saved search by its name, or search for what you typed"),
 ];
 
-const TABS: [(Tab, char, &str); 11] = [
+pub const TABS: [(Tab, char, &str); 11] = [
     (Tab::Appearance, icon::PALETTE, "Appearance"),
     (Tab::Home, icon::HOME, "Home"),
     (Tab::Search, icon::SEARCH, "Search"),

@@ -315,6 +315,23 @@ pub fn best_of(name: &str) -> String {
     format!("{name} order:score")
 }
 
+/// Beta (120): the command palette open: what is typed, the row picked, and whether the box has had the focus.
+#[derive(Default)]
+struct Palette {
+    text: String,
+    picked: usize,
+    focused: bool,
+}
+
+/// What a row of the palette does.
+#[derive(Clone)]
+enum Command {
+    Act(&'static str),
+    Tab(&'static str),
+    Saved(usize),
+    Search(String),
+}
+
 /// Beta (32): the ways a picture comes in (Settings › Beta). The user kept these two of the seven tried.
 pub const TRANSITIONS: [(&str, &str); 2] = [("fade", "Fade"), ("slide", "Slide")];
 
@@ -407,6 +424,8 @@ pub struct App {
     pub second: SecondScreen,
     /// Beta (29): the artist page last opened.
     artist: Option<ArtistPage>,
+    /// Beta (120): the command palette, while it is open.
+    palette: Option<Palette>,
     /// Beta (131): PuryFi's state as last seen.
     puryfi_seen: super::puryfi::Status,
     /// Beta (55, 56): what has been looked at in the slideshow, when it was last changed (it is written now and then),
@@ -566,6 +585,7 @@ impl App {
             presenting: None,
             second: SecondScreen::default(),
             artist: None,
+            palette: None,
             puryfi_seen: super::puryfi::Status::Off,
             viewed: super::viewed::Viewed::load(),
             viewed_changed: None,
@@ -1929,6 +1949,7 @@ impl App {
             "copyLink" if !self.covered() => self.copy_link(ctx),
             "showInFolder" if !self.covered() => self.show_in_folder(),
             "present" => self.present(ctx),
+            "palette" => self.palette = if self.palette.is_some() { None } else { Some(Palette::default()) },
             "openHistory" => self.open_history(),
             "unfave" if !self.covered() => self.unfave_now(),
             "undoUnfave" if !self.covered() => self.undo_unfave(),
@@ -2726,6 +2747,105 @@ impl App {
     /// The buttons of the slideshow and of the video on the screen, floating over the picture in small parts. They go
     /// away a moment after the pointer stops (with the pointer), unless the pointer is on them or the video is paused.
     /// Beta (42): who made it, its score, its day and its place in the list, in the slideshow's top corner.
+    /// Beta (120): the palette's rows that have all the typed words: the actions (with their first key), History, the
+    /// settings' sections and the saved searches; and last, a search for what was typed.
+    fn palette_rows(&self, text: &str) -> Vec<(String, String, Command)> {
+        let mut rows: Vec<(String, String, Command)> = hotkeys::ACTIONS
+            .iter()
+            .filter(|a| a.id != "palette" && hotkeys::beta_of(a.id).is_none_or(|beta| self.flag(beta)))
+            .map(|a| (a.label.to_string(), self.hotkeys.map[a.id].first().map(|c| hotkeys::label(*c)).unwrap_or_default(), Command::Act(a.id)))
+            .collect();
+        if self.flag("betaSeen") {
+            rows.push(("History".into(), String::new(), Command::Act("openHistory")));
+        }
+        rows.extend(super::settings_ui::TABS.iter().map(|(_, _, name)| (format!("Settings › {name}"), String::new(), Command::Tab(name))));
+        let quick: Vec<Value> = self.store.get("quickSearches").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        for (n, q) in quick.iter().enumerate().filter(|(_, q)| q["sites"].as_array().is_some_and(|s| !s.is_empty())) {
+            let tags = q["tags"].as_str().map(str::trim).filter(|t| !t.is_empty()).unwrap_or("what is in the box");
+            rows.push((format!("Saved search {}: {tags}", (n + 1) % 10), format!("{}", (n + 1) % 10), Command::Saved(n)));
+        }
+        let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+        rows.retain(|(label, _, _)| words.iter().all(|w| label.to_lowercase().contains(w.as_str())));
+        if !words.is_empty() {
+            rows.push((format!("Search: {}", text.trim()), String::new(), Command::Search(text.trim().into())));
+        }
+        rows
+    }
+
+    /// Beta (120): the palette's keys, read before the hotkeys: arrows pick a row, Enter runs it, Esc closes.
+    fn palette_keys(&mut self, ctx: &egui::Context) {
+        let Some(palette) = self.palette.as_mut() else { return };
+        let key = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+        let (up, down, enter, esc) = (key(egui::Key::ArrowUp), key(egui::Key::ArrowDown), key(egui::Key::Enter), key(egui::Key::Escape));
+        if esc {
+            self.palette = None;
+            return;
+        }
+        palette.picked = if up { palette.picked.saturating_sub(1) } else { palette.picked + down as usize };
+        if enter {
+            let (text, picked) = (palette.text.clone(), palette.picked);
+            if let Some((_, _, command)) = self.palette_rows(&text).into_iter().nth(picked) {
+                self.run_command(ctx, command);
+            }
+        }
+    }
+
+    fn run_command(&mut self, ctx: &egui::Context, command: Command) {
+        self.palette = None;
+        match command {
+            Command::Act(action) => self.act(ctx, action),
+            Command::Tab(name) => {
+                self.show_settings = true;
+                self.open_tab(name);
+            }
+            Command::Saved(n) => self.run_quick_search(n),
+            Command::Search(text) => self.start_search(&text),
+        }
+    }
+
+    /// Beta (120): the command palette over everything, at the top: a box and the rows that match it.
+    fn palette(&mut self, ctx: &egui::Context) {
+        let Some(mut palette) = self.palette.take() else { return };
+        let rows = self.palette_rows(&palette.text);
+        palette.picked = palette.picked.min(rows.len().saturating_sub(1));
+        let t = tok(ctx);
+        let width = 560.0f32.min(ctx.content_rect().width() - 2.0 * theme::S3);
+        let mut run = None;
+        let area = egui::Area::new(egui::Id::new("palette")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 72.0)).show(ctx, |ui| {
+            let frame = egui::Frame::NONE.fill(t.surface).stroke(egui::Stroke::new(1.0, t.hairline)).corner_radius(theme::RADIUS_L).inner_margin(egui::Margin::same(10));
+            frame.shadow(egui::Shadow { offset: [0, 8], blur: 32, spread: 0, color: Color32::from_black_alpha(120) }).show(ui, |ui| {
+                ui.set_width(width);
+                let hint = "An action, a page, a settings section or a search";
+                let field = ui.add(egui::TextEdit::singleline(&mut palette.text).hint_text(hint).font(theme::medium(15.0)).desired_width(f32::INFINITY));
+                if !palette.focused {
+                    field.request_focus();
+                    palette.focused = true;
+                }
+                if field.changed() {
+                    palette.picked = 0;
+                }
+                ui.add_space(theme::S1);
+                // Ten rows at most, the picked one among them. (A scroll area would keep the height the area had
+                // last time: egui gives an area's content the room of its last size.)
+                const SHOWN: usize = 10;
+                let first = palette.picked.saturating_sub(SHOWN - 1);
+                for (n, (label, key, command)) in rows.iter().enumerate().skip(first).take(SHOWN) {
+                    if theme::drop_row(ui, label, key, n == palette.picked).clicked() {
+                        run = Some(command.clone());
+                    }
+                }
+                if rows.len() > SHOWN {
+                    ui.label(RichText::new(format!("{} more: type to narrow", rows.len() - SHOWN)).font(theme::medium(11.5)).color(t.muted));
+                }
+            });
+        });
+        if let Some(command) = run {
+            self.run_command(ctx, command);
+        } else if !area.response.clicked_elsewhere() {
+            self.palette = Some(palette);
+        }
+    }
+
     fn info_line(&self, ctx: &egui::Context) {
         let Some(slide) = self.current_ref() else { return };
         let mut parts: Vec<String> = super::settings_ui::artist_of(slide).map(|a| a.replace('_', " ")).into_iter().collect();
@@ -3815,6 +3935,15 @@ impl App {
                         session::similar(&self.engine, self.tx.clone(), id);
                     }
                 }
+                // The command palette with these words typed (+ for a space), and its picked row run (beta 120).
+                Some(("palette", text)) => self.palette = Some(Palette { text: text.replace('+', " "), ..Default::default() }),
+                _ if action == "paletteEnter" => {
+                    if let Some(p) = self.palette.as_ref() {
+                        if let Some((_, _, command)) = self.palette_rows(&p.text.clone()).into_iter().nth(p.picked) {
+                            self.run_command(ctx, command);
+                        }
+                    }
+                }
                 // The artist page of the slide on the screen (beta 29), and its best posts.
                 _ if action == "artist" => {
                     if let Some((name, site)) = self.current().and_then(|s| Some((super::settings_ui::artist_of(&s)?, Site::from_id(&s.site_id)?))) {
@@ -3966,6 +4095,7 @@ impl eframe::App for App {
         if self.saver.is_some() {
             self.saver_input(&ctx);
         } else {
+            self.palette_keys(&ctx);
             self.handle_keys(&ctx);
         }
         // A size set with Ctrl + and Ctrl − (egui's own keys) or the slider is kept for the next start.
@@ -4048,6 +4178,7 @@ impl eframe::App for App {
         self.test_script(&ctx);
         if !self.bare() {
             self.toasts(&ctx);
+            self.palette(&ctx);
         }
         self.second_screen(&ctx);
     }
