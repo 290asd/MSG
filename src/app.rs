@@ -528,6 +528,8 @@ pub struct App {
     ambient: (String, String, Instant),
     pub pool_filter: String,
     pub video: Option<Player>,
+    /// Beta (46): the slideshow's video speed, from [ and ], until MSG closes (previews play at 1×).
+    video_speed: f64,
     /// The mosaic's gif or video under the pointer (its file) and since when; the video is played in its tile,
     /// muted, by the slideshow's player (`preview_video`, read by `tick` on the next frame).
     pub hover_motion: Option<(String, f64)>,
@@ -662,6 +664,7 @@ impl App {
             ambient: (String::new(), String::new(), Instant::now()),
             pool_filter: String::new(),
             video: None,
+            video_speed: 1.0,
             hover_motion: None,
             preview_video: None,
             covers: HashMap::new(),
@@ -1896,6 +1899,31 @@ impl App {
         self.notice(format!("{secs} s a slide"));
     }
 
+    /// The slideshow's own video, playing or paused (not a mosaic preview, not a picture).
+    fn slide_video(&self) -> Option<&Player> {
+        self.video.as_ref().filter(|p| !p.url.is_empty() && !p.url.starts_with(PREVIEW))
+    }
+
+    /// Beta (46): the video on the screen some seconds forward or back.
+    fn seek_video(&mut self, seconds: f64) {
+        if let Some(player) = self.slide_video() {
+            player.seek_by(seconds);
+        }
+    }
+
+    /// Beta (46): the next speed up or down, for this video and the ones after it until MSG closes.
+    fn change_video_speed(&mut self, faster: bool) {
+        const STEPS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
+        let now = self.video_speed;
+        let next = if faster { STEPS.iter().find(|s| **s > now) } else { STEPS.iter().rev().find(|s| **s < now) };
+        self.video_speed = next.copied().unwrap_or(now);
+        if let Some(player) = self.slide_video() {
+            player.set_speed(self.video_speed);
+        }
+        self.notices.retain(|(t, _)| !t.ends_with("× speed"));
+        self.notice(format!("{}× speed", self.video_speed));
+    }
+
     /// Beta (63): the post's page to the clipboard (of your own files, the file).
     fn copy_link(&mut self, ctx: &egui::Context) {
         let Some(slide) = self.current() else { return };
@@ -2130,6 +2158,8 @@ impl App {
             // Beta: shuffling (also on the mosaic), the tempo, the post's link and its file.
             "shuffle" if !self.out_of_sight() || self.on_mosaic() => self.shuffle(),
             "slower" | "faster" if !self.out_of_sight() => self.change_tempo(action == "slower"),
+            "seekBack" | "seekForward" if !self.out_of_sight() => self.seek_video(if action == "seekBack" { -5.0 } else { 5.0 }),
+            "videoSlower" | "videoFaster" if !self.out_of_sight() => self.change_video_speed(action == "videoFaster"),
             "copyLink" if !self.out_of_sight() => self.copy_link(ctx),
             "showInFolder" if !self.out_of_sight() => self.show_in_folder(),
             "present" => self.present(ctx),
@@ -2216,11 +2246,13 @@ impl App {
         if preview {
             (autoplay, to_end, muted) = (true, false, true);
         }
+        let speed = if preview || !self.flag("betaVideoKeys") { 1.0 } else { self.video_speed };
         let Some(player) = self.video.as_mut() else { return };
         match wanted {
             Some(url) if player.url != if preview { format!("{PREVIEW}{url}") } else { url.clone() } => {
                 let referer = super::net::web_url(&url).and_then(|u| super::net::referer_for(&u));
                 player.set_volume(volume, muted);
+                player.set_speed(speed);
                 player.set_hwdec(hardware);
                 player.set_proxy(super::net::proxy_for(&url));
                 // A video fetched ahead starts at once; any other is read from the site as it plays.
@@ -3147,7 +3179,8 @@ impl App {
                         if theme::icon_button(ui, if status.paused { icon::PLAY } else { icon::PAUSE }, if status.paused { "Play the video" } else { "Pause the video" }, false).clicked() {
                             pause = Some(!status.paused);
                         }
-                        ui.label(RichText::new(format!("{} / {}", clock(status.position), clock(status.duration))).small().color(t.text2));
+                        let speed = if self.video_speed != 1.0 && self.flag("betaVideoKeys") { format!("  {}×", self.video_speed) } else { String::new() };
+                        ui.label(RichText::new(format!("{} / {}{speed}", clock(status.position), clock(status.duration))).small().color(t.text2));
                         // Volume at the right end, and the seek bar takes the width between (a slider is slider_width wide).
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.spacing_mut().slider_width = 70.0;

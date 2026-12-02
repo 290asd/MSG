@@ -49,6 +49,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Slideshow", "betaInfoLine", "An info line in the corner: artist, score, day and the place in the list"),
     ("Slideshow", "betaShuffle", "Shuffle any list, from a hotkey or the side panel"),
     ("Slideshow", "betaTempoKeys", "+ and − change the seconds a slide"),
+    ("Slideshow", "betaVideoKeys", "Videos from the keyboard: Shift+← and Shift+→ go 5 s back and forward, [ and ] change the speed (0.25× to 3×, until MSG closes)"),
     ("Slideshow", "betaFileActions", "Copy the post's link and show the file in its folder, from hotkeys or the side panel"),
     ("Sites & accounts", "betaPhilomena", "Furbooru, Manebooru and Ponybooru among the sites (Philomena sites like Derpibooru)"),
     ("Sites & accounts", "betaWallhaven", "Wallhaven among the sites: wallpapers, safe and sketchy ones (its search gives no tags, so the blacklist sees only the category)"),

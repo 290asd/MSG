@@ -15,7 +15,7 @@ pub struct Action {
     pub defaults: &'static [u32],
 }
 
-pub const ACTIONS: [Action; 31] = [
+pub const ACTIONS: [Action; 35] = [
     Action { id: "previous", label: "Previous", defaults: &[37, 65] },
     Action { id: "next", label: "Next", defaults: &[39, 68] },
     Action { id: "back10", label: "Back 10", defaults: &[87] },
@@ -48,6 +48,10 @@ pub const ACTIONS: [Action; 31] = [
     Action { id: "wallpaper", label: "The picture as the desktop's wallpaper", defaults: &[66] },
     Action { id: "voteUp", label: "Vote up on e621", defaults: &[] },
     Action { id: "voteDown", label: "Vote down on e621", defaults: &[] },
+    Action { id: "seekBack", label: "The video 5 s back", defaults: &[SHIFT + 37] },
+    Action { id: "seekForward", label: "The video 5 s forward", defaults: &[SHIFT + 39] },
+    Action { id: "videoSlower", label: "Videos slower", defaults: &[219] },
+    Action { id: "videoFaster", label: "Videos faster", defaults: &[221] },
 ];
 
 /// Beta (112): a key with several actions does the picture's own first and moves to another picture last, so a key
@@ -67,11 +71,12 @@ pub fn beta_of(id: &str) -> Option<&'static str> {
         "palette" => Some("betaPalette"),
         "wallpaper" => Some("betaWallpaper"),
         "voteUp" | "voteDown" => Some("betaE621Votes"),
+        "seekBack" | "seekForward" | "videoSlower" | "videoFaster" => Some("betaVideoKeys"),
         _ => None,
     }
 }
 
-const KEYS: [(Key, u32); 65] = [
+const KEYS: [(Key, u32); 67] = [
     (Key::A, 65), (Key::B, 66), (Key::C, 67), (Key::D, 68), (Key::E, 69), (Key::F, 70), (Key::G, 71), (Key::H, 72),
     (Key::I, 73), (Key::J, 74), (Key::K, 75), (Key::L, 76), (Key::M, 77), (Key::N, 78), (Key::O, 79), (Key::P, 80),
     (Key::Q, 81), (Key::R, 82), (Key::S, 83), (Key::T, 84), (Key::U, 85), (Key::V, 86), (Key::W, 87), (Key::X, 88),
@@ -86,6 +91,7 @@ const KEYS: [(Key, u32); 65] = [
     (Key::Delete, 46), (Key::Insert, 45),
     // + on its own key or the number pad, and = (+ with Shift on some keyboards), as in the web version.
     (Key::Plus, 187), (Key::Equals, 187), (Key::Minus, 189),
+    (Key::OpenBracket, 219), (Key::CloseBracket, 221),
 ];
 
 pub fn code_of(key: Key, m: Modifiers) -> Option<u32> {
@@ -196,6 +202,9 @@ mod tests {
         assert_eq!(label(CTRL + 70), "Ctrl+F");
         assert_eq!(label(37), Key::ArrowLeft.name());
         assert_eq!(label(SHIFT + 202), "Shift+Middle click");
+        assert_eq!(code_of(Key::CloseBracket, Modifiers::NONE), Some(221));
+        assert_eq!(code_of(Key::ArrowRight, Modifiers::SHIFT), Some(SHIFT + 39));
+        assert_eq!(beta_of("videoFaster"), Some("betaVideoKeys"));
         let wheel = Event::MouseWheel { unit: eframe::egui::MouseWheelUnit::Line, phase: eframe::egui::TouchPhase::Move, delta: eframe::egui::vec2(0.0, -1.0), modifiers: Modifiers::CTRL };
         assert_eq!(mouse_code_of(&wheel), Some(CTRL + 206));
     }

@@ -263,6 +263,16 @@ impl Player {
         self.command(&["seek", &format!("{seconds:.2}"), "absolute"]);
     }
 
+    /// Beta (46): seconds forward (or back, below 0) from where it is.
+    pub fn seek_by(&self, seconds: f64) {
+        self.command(&["seek", &format!("{seconds:.2}"), "relative"]);
+    }
+
+    /// Beta (46): 1.0 is the video's own speed. mpv keeps it from one file to the next.
+    pub fn set_speed(&self, speed: f64) {
+        self.set("speed", &format!("{speed:.2}"));
+    }
+
     /// The sound devices mpv sees (JSON). It changes when headphones or a device are plugged in or out (App::guard_audio).
     pub fn audio_devices(&self) -> Option<String> {
         self.get("audio-device-list")
