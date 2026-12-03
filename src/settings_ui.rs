@@ -66,6 +66,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Favorites", "betaCollections", "Collections: named lists of your favorites, from the side panel and the favorites' menu"),
     ("Favorites", "betaStats", "Your favorites in numbers (Settings › Favorites): the months and the commonest artists, characters, species and tags"),
     ("Favorites", "betaPoolPages", "New pages in saved pools: +3 on the pool's cover, until it is opened"),
+    ("Favorites", "betaPoolPlace", "Saved pools remember the page you read last and open at it (Shift+click: from the first page)"),
     ("Favorites", "betaCleanup", "Clean up favorites: Delete removes the favorite on the screen at once, Ctrl+Z puts it back"),
     ("Downloads & storage", "betaDownloadFaves", "A download becomes a favorite too"),
     ("Downloads & storage", "betaNameTemplate", "Name downloads from a template, like {artist}/{id}.{ext}"),
@@ -1356,6 +1357,7 @@ impl App {
         let columns = ((width + POOL_GAP) / (POOL_TILE.x + POOL_GAP)).floor().max(1.0) as usize;
         let margin = ((width + POOL_GAP - columns as f32 * (POOL_TILE.x + POOL_GAP)) / 2.0).max(0.0);
         let (mut go, mut remove, mut ask) = (None, None, vec![]);
+        let (place, mut from_start) = (self.flag("betaPoolPlace"), false);
         ui.spacing_mut().item_spacing = Vec2::splat(POOL_GAP);
         egui::ScrollArea::vertical().id_salt("pools").auto_shrink(false).show_rows(ui, POOL_TILE.y, pools.len().div_ceil(columns), |ui, rows| {
             for row in pools.chunks(columns).skip(rows.start).take(rows.len()) {
@@ -1392,7 +1394,18 @@ impl App {
                         let galley = ui.painter().layout_job(job);
                         ui.painter().galley(egui::pos2(tile.left(), cover_rect.bottom() + 6.0), galley, ui.visuals().text_color());
                         let count = pool["count"].as_u64().unwrap_or(0);
-                        let pages = if set { format!("e621 set · {count} posts") } else { format!("{count} pages") };
+                        // Beta (93): where it was left, and how far that is.
+                        let read = pool["readPage"].as_u64().filter(|_| place && !set);
+                        let pages = match read {
+                            _ if set => format!("e621 set · {count} posts"),
+                            Some(page) => format!("Page {page} of {count}"),
+                            None => format!("{count} pages"),
+                        };
+                        if let Some(page) = read.filter(|_| count > 0) {
+                            let k = (page as f32 / count as f32).clamp(0.0, 1.0);
+                            let bar = egui::Rect::from_min_size(egui::pos2(cover_rect.left(), cover_rect.bottom() - 4.0), Vec2::new(POOL_TILE.x * k, 4.0));
+                            ui.painter().rect_filled(bar, 2.0, tok(ui.ctx()).accent);
+                        }
                         ui.painter().text(tile.left_bottom(), egui::Align2::LEFT_BOTTOM, pages, egui::FontId::proportional(12.0), egui::Color32::GRAY);
                         // Beta (31): pages that came after it was saved or last opened.
                         let new = if set { 0 } else { self.pool_counts.get(&id).map_or(0, |now| now.saturating_sub(count as usize)) };
@@ -1409,8 +1422,10 @@ impl App {
                                 remove = Some(id);
                             }
                         }
-                        if response.on_hover_text(name).clicked() {
+                        let hover = if read.is_some() { format!("{name}\nShift+click: from the first page") } else { name.to_string() };
+                        if response.on_hover_text(hover).clicked() {
                             go = Some((id, set));
+                            from_start = ui.input(|i| i.modifiers.shift);
                         }
                     }
                 });
@@ -1436,16 +1451,26 @@ impl App {
             self.set("savedPools", Value::Array(all));
         }
         if let Some(id) = go {
-            // Beta (31): its new pages are seen now.
-            if let Some(now) = self.pool_counts.get(&id).copied() {
-                let mut all: Vec<Value> = self.store.get("savedPools").and_then(|v| v.as_array().cloned()).unwrap_or_default();
-                for pool in all.iter_mut().filter(|p| p["id"].as_u64() == Some(id)) {
-                    pool["count"] = json!(now);
-                }
-                self.set("savedPools", Value::Array(all));
-            }
-            self.start_search(&format!("pool:{id}"));
+            self.open_saved_pool(id, from_start);
         }
+    }
+
+    /// A saved pool's cover clicked: its new pages are seen (beta 31), and it opens at its place (beta 93) unless
+    /// `from_start`.
+    pub fn open_saved_pool(&mut self, id: u64, from_start: bool) {
+        let place = self.flag("betaPoolPlace");
+        // Beta (31): its new pages are seen now.
+        if let Some(now) = self.pool_counts.get(&id).copied() {
+            let mut all: Vec<Value> = self.store.get("savedPools").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+            for pool in all.iter_mut().filter(|p| p["id"].as_u64() == Some(id)) {
+                pool["count"] = json!(now);
+            }
+            self.set("savedPools", Value::Array(all));
+        }
+        // Beta (93): on at the page read last.
+        let read = super::session::saved_pools(&self.store).into_iter().find(|p| p["id"].as_u64() == Some(id)).map(|p| p["read"].clone());
+        self.start_search(&format!("pool:{id}"));
+        self.resume_pool = read.filter(|r| place && !from_start && !r.is_null()).map(|r| (id, r));
     }
 
     /// The mosaic's part of the top bar, right to left (see top_bar); the search or favorites bar comes after it.

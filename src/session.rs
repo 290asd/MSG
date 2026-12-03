@@ -505,6 +505,12 @@ impl Search {
         self.cursors.iter().find_map(|c| c.pool.as_ref()).map(|p| (p.id, p.name.clone(), p.post_ids.len()))
     }
 
+    /// Beta (93): the post's page in the pool being read (from 1), whatever the filters hid before it.
+    pub fn pool_page(&self, slide: &Slide) -> Option<usize> {
+        let pool = self.cursors.iter().find_map(|c| c.pool.as_ref())?;
+        pool.post_ids.iter().position(|id| slide.id == *id).map(|i| i + 1)
+    }
+
     /// What the filters hid on every site, for an empty result (sites::hidden_reason).
     pub fn hidden(&self) -> sites::Hidden {
         self.cursors.iter().fold([0; 3], |mut sum, c| {

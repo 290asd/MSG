@@ -498,6 +498,8 @@ pub struct App {
     notes: HashMap<(String, String), Vec<session::Note>>,
     /// Beta (31): the saved pools' page counts on e621 now, asked once when the pools page is first opened.
     pub pool_counts: HashMap<u64, usize>,
+    /// Beta (93): a saved pool opened at its place: (pool, the post read last), until the post is in the list.
+    pub resume_pool: Option<(u64, Value)>,
     pub pool_counts_asked: bool,
     pub recording: Option<(String, usize)>,
     suggest: Suggest,
@@ -640,6 +642,7 @@ impl App {
             stats: None,
             notes: HashMap::new(),
             pool_counts: HashMap::new(),
+            resume_pool: None,
             pool_counts_asked: false,
             recording: None,
             suggest: Suggest::default(),
@@ -1819,6 +1822,50 @@ impl App {
         self.search.as_ref().filter(|_| self.mode == Mode::Slideshow).and_then(|s| s.pool()).map(|p| p.0)
     }
 
+    /// Beta (93): the page on the screen is the saved pool's place (`read`: the post, `readPage`: its page).
+    fn note_pool_place(&mut self, slide: &Slide) {
+        if !self.flag("betaPoolPlace") || self.resume_pool.is_some() {
+            return;
+        }
+        let Some(id) = self.pool_being_read() else { return };
+        let Some(page) = self.search.as_ref().and_then(|s| s.pool_page(slide)) else { return };
+        let mut all: Vec<Value> = self.store.get("savedPools").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        let Some(pool) = all.iter_mut().find(|p| p["id"].as_u64() == Some(id)) else { return };
+        if pool["read"] == slide.id {
+            return;
+        }
+        pool["read"] = slide.id.clone();
+        pool["readPage"] = json!(page);
+        self.set("savedPools", Value::Array(all));
+    }
+
+    /// Beta (93): a pool opened at its place shows that page (paused) once it is in the list, reading on until it is.
+    fn resume_pool(&mut self) {
+        let Some((id, post)) = self.resume_pool.clone() else { return };
+        let Some(search) = self.search.as_ref().filter(|s| self.mode == Mode::Slideshow && s.pool().is_some_and(|p| p.0 == id)) else {
+            // Another search came first.
+            if self.search.as_ref().is_none_or(|s| !s.loading) {
+                self.resume_pool = None;
+            }
+            return;
+        };
+        if let Some(n) = search.slides.iter().position(|s| s.id == post) {
+            self.resume_pool = None;
+            if !self.two_screens() {
+                self.show_mosaic = false;
+                self.playing = false;
+            }
+            self.set_idx(n);
+        } else if !search.loading {
+            if search.has_more() {
+                self.load_more();
+            } else {
+                // Hidden by the filters now, or gone from the pool: the pool opens as it would.
+                self.resume_pool = None;
+            }
+        }
+    }
+
     fn save_pool_cbz(&mut self, id: u64) {
         self.downloader.pool_cbz(id);
         self.notice("Saving the pool as CBZ…");
@@ -2303,6 +2350,7 @@ impl App {
 
     fn tick(&mut self, ctx: &egui::Context) {
         self.guard_audio();
+        self.resume_pool();
         match (self.playing, self.clock_stopped) {
             (false, None) => self.clock_stopped = Some(Instant::now()),
             (true, Some(stopped)) => {
@@ -2331,6 +2379,7 @@ impl App {
             if self.flag("slideTick") && !self.sound_cut {
                 crate::tick::play();
             }
+            self.note_pool_place(&slide);
         }
         let is_video = slide.media_type == MediaType::Video;
         let url = self.copies_or(&slide.file_url);
@@ -4169,6 +4218,8 @@ impl App {
                 }
                 // Home › Following: pause or read again (beta).
                 Some(("pause", tags)) => self.toggle_pause(tags),
+                // Beta (93): a saved pool's cover clicked (at its place).
+                Some(("pool", id)) => self.open_saved_pool(id.parse().unwrap_or(0), false),
                 // Beta (90): the pool being read as CBZ.
                 _ if action == "cbz" => {
                     if let Some(id) = self.pool_being_read() {
