@@ -428,6 +428,11 @@ pub struct App {
     palette: Option<Palette>,
     /// Beta (83): the user's e621 sets as pools page cards, once asked for (empty while they are on their way).
     pub e621_sets: Option<Vec<Value>>,
+    /// Beta (94): the pools page shows e621's pools instead of the saved ones; the query asked last and the cards
+    /// that came for it.
+    pub browse_pools: bool,
+    pub browse_asked: String,
+    pub browsed: (String, Vec<Value>),
     /// Beta (83): the user's own and kept e621 sets (id, name) for the side panel, and which of them each post is in.
     my_sets: Option<Vec<(u64, String)>>,
     post_sets: HashMap<String, Vec<u64>>,
@@ -600,6 +605,9 @@ impl App {
             artist: None,
             palette: None,
             e621_sets: None,
+            browse_pools: false,
+            browse_asked: String::new(),
+            browsed: (String::new(), vec![]),
             my_sets: None,
             post_sets: HashMap::new(),
             puryfi_seen: super::puryfi::Status::Off,
@@ -1655,6 +1663,7 @@ impl App {
                     }
                 }
                 Msg::Sets(sets) => self.e621_sets = Some(sets),
+                Msg::Browsed(query, cards) => self.browsed = (query, cards),
                 Msg::E621Follows { names, error } => {
                     let added = self.follow_all(&names, Some(Site::E621));
                     self.notice(match error {
@@ -4220,6 +4229,12 @@ impl App {
                 Some(("pause", tags)) => self.toggle_pause(tags),
                 // Beta (93): a saved pool's cover clicked (at its place).
                 Some(("pool", id)) => self.open_saved_pool(id.parse().unwrap_or(0), false),
+                // Beta (94): the pools page browsing e621, with words for the name (+ for a space).
+                Some(("browsePools", words)) => {
+                    self.browse_pools = true;
+                    self.pool_filter = words.replace('+', " ");
+                    self.act(ctx, "openPools");
+                }
                 // Beta (90): the pool being read as CBZ.
                 _ if action == "cbz" => {
                     if let Some(id) = self.pool_being_read() {

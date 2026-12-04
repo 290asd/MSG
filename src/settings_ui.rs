@@ -66,6 +66,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Favorites", "betaCollections", "Collections: named lists of your favorites, from the side panel and the favorites' menu"),
     ("Favorites", "betaStats", "Your favorites in numbers (Settings › Favorites): the months and the commonest artists, characters, species and tags"),
     ("Favorites", "betaPoolPages", "New pages in saved pools: +3 on the pool's cover, until it is opened"),
+    ("Favorites", "betaBrowsePools", "Browse e621's pools on the Pools page: the last updated first, by name, series or collection"),
     ("Favorites", "betaPoolPlace", "Saved pools remember the page you read last and open at it (Shift+click: from the first page)"),
     ("Favorites", "betaCleanup", "Clean up favorites: Delete removes the favorite on the screen at once, Ctrl+Z puts it back"),
     ("Downloads & storage", "betaDownloadFaves", "A download becomes a favorite too"),
@@ -1296,6 +1297,29 @@ impl App {
         if theme::button(ui, "◀ Back").clicked() {
             self.go_back();
         }
+        // Beta (94): e621's pools instead of the saved ones.
+        self.browse_pools &= self.flag("betaBrowsePools");
+        if self.flag("betaBrowsePools") {
+            let label = if self.browse_pools { "Saved pools" } else { "Browse e621" };
+            if theme::button(ui, label).clicked() {
+                self.browse_pools = !self.browse_pools;
+            }
+        }
+        if self.browse_pools {
+            let kind = self.text("poolsCategory");
+            let names = [("", "Series and collections"), ("series", "Series"), ("collection", "Collections")];
+            let label = names.iter().find(|(v, _)| *v == kind).map_or(names[0].1, |(_, n)| *n);
+            let shine = egui::ComboBox::from_id_salt("poolkind").selected_text(label).show_ui(ui, |ui| {
+                for (value, name) in names {
+                    if ui.selectable_label(label == name, name).clicked() {
+                        self.set("poolsCategory", json!(value));
+                    }
+                }
+            });
+            theme::shine(ui, &shine.response);
+            ui.add(egui::TextEdit::singleline(&mut self.pool_filter).hint_text("Pool name on e621…").desired_width(f32::INFINITY));
+            return;
+        }
         // One e621 job at a time (the favorites import's progress shows here too).
         let busy = !self.progress.is_empty();
         let find = ui.add_enabled(!busy, egui::Button::new("Find pools in favorites")).on_hover_text("Adds the e621 pools that your e621 favorites are in.");
@@ -1342,13 +1366,35 @@ impl App {
             let name = p["name"].as_str().unwrap_or("").to_lowercase();
             words.iter().all(|w| name.contains(w.as_str()))
         });
+        // Beta (94): e621 looks for the name; asked when the words have stood still for 0.4 s.
+        let (browse, mut waiting) = (self.browse_pools, false);
+        if browse {
+            let query = super::session::browse_query(&self.pool_filter, &self.text("poolsCategory"));
+            let (now, typed) = (ui.input(|i| i.time), egui::Id::new("pools browse typed"));
+            let (seen, since) = ui.data(|d| d.get_temp::<(String, f64)>(typed)).unwrap_or_default();
+            if seen != query {
+                ui.data_mut(|d| d.insert_temp(typed, (query.clone(), now)));
+            }
+            if query != self.browse_asked {
+                if self.browse_asked.is_empty() || (seen == query && now - since >= 0.4) {
+                    self.browse_asked = query.clone();
+                    super::session::e621_pools(&self.engine, self.tx.clone(), query.clone());
+                } else {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));
+                }
+            }
+            waiting = self.browsed.0 != query;
+            pools = if waiting { vec![] } else { self.browsed.1.clone() };
+        }
         // Beta (31): how many pages they have now, once a run (at the start, or when the switch is turned on later).
         if self.flag("betaPoolPages") {
             self.ask_pool_counts();
         }
         let rect = ui.available_rect_before_wrap();
         if pools.is_empty() {
-            let text = if words.is_empty() { "No saved pools. Search pool:<number> (or paste a pool link) and press ☆ Save pool, or use Find pools in favorites." } else { "No pools match." };
+            let text = if browse {
+                if waiting { "Looking on e621…" } else { "No pools on e621 match." }
+            } else if words.is_empty() { "No saved pools. Search pool:<number> (or paste a pool link) and press ☆ Save pool, or use Find pools in favorites." } else { "No pools match." };
             ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(16.0), egui::Color32::GRAY);
             return;
         }
@@ -1368,14 +1414,17 @@ impl App {
                         let name = pool["name"].as_str().unwrap_or("?");
                         // Beta (83): an e621 set, its cover the first post of its search (as a saved search's).
                         let set = pool["set"] == true;
+                        // Beta (94): a pool browsed on e621, its cover found the same way.
+                        let remote = set || pool["browse"] == true;
                         let (tile, response) = ui.allocate_exact_size(POOL_TILE, egui::Sense::click());
                         let cover_rect = egui::Rect::from_min_size(tile.min, Vec2::new(POOL_TILE.x, POOL_COVER));
                         let hovered = ui.rect_contains_pointer(tile);
                         ui.painter().rect_filled(cover_rect, 6.0, ui.visuals().extreme_bg_color);
-                        let cover = if set {
-                            let key = format!("E621|set:{id}");
+                        let cover = if remote {
+                            let search = format!("{}:{id}", if set { "set" } else { "pool" });
+                            let key = format!("E621|{search}");
                             if !self.flag("offlineMode") && self.covers_asked.insert(key.clone()) {
-                                ask.push((key.clone(), id));
+                                ask.push((key.clone(), search));
                             }
                             self.covers.get(&key).map_or(String::new(), |s| s.preview_file_url.clone())
                         } else {
@@ -1408,7 +1457,7 @@ impl App {
                         }
                         ui.painter().text(tile.left_bottom(), egui::Align2::LEFT_BOTTOM, pages, egui::FontId::proportional(12.0), egui::Color32::GRAY);
                         // Beta (31): pages that came after it was saved or last opened.
-                        let new = if set { 0 } else { self.pool_counts.get(&id).map_or(0, |now| now.saturating_sub(count as usize)) };
+                        let new = if remote { 0 } else { self.pool_counts.get(&id).map_or(0, |now| now.saturating_sub(count as usize)) };
                         if new > 0 {
                             let text = format!("+{new}");
                             let width = 14.0 + 7.5 * text.len() as f32;
@@ -1416,7 +1465,7 @@ impl App {
                             ui.painter().rect_filled(at, theme::RADIUS_S, tok(ui.ctx()).accent);
                             ui.painter().text(at.center(), egui::Align2::CENTER_CENTER, text, theme::semibold(12.5), egui::Color32::BLACK);
                         }
-                        if hovered && !set {
+                        if hovered && !remote {
                             let corner = egui::Rect::from_min_size(egui::pos2(cover_rect.right() - 30.0, cover_rect.top() + 6.0), Vec2::splat(24.0));
                             if ui.put(corner, egui::Button::new("×")).on_hover_text("Remove from the saved pools").clicked() {
                                 remove = Some(id);
@@ -1431,10 +1480,10 @@ impl App {
                 });
             }
         });
-        for (key, id) in ask {
+        for (key, search) in ask {
             let (engine, tx) = (self.engine.clone(), self.tx.clone());
             self.engine.rt.spawn(async move {
-                if let Some(slide) = super::session::first_slide(&engine, vec![Site::E621], &format!("set:{id}")).await {
+                if let Some(slide) = super::session::first_slide(&engine, vec![Site::E621], &search).await {
                     let _ = tx.send(super::session::Msg::Cover { key, slide: Box::new(slide) });
                     engine.wake();
                 }

@@ -110,6 +110,8 @@ pub enum Msg {
     ArtistLinks { name: String, links: Vec<String> },
     /// The user's e621 sets as the pools page's cards (beta 83).
     Sets(Vec<Value>),
+    /// Beta (94): e621's pools for the pools page's browsing, with the query they answer.
+    Browsed(String, Vec<Value>),
     /// What is followed on e621 (beta 16, 17): the searches to follow, and why e621 couldn't be read.
     E621Follows { names: Vec<String>, error: Option<String> },
     /// Beta (83): the user's own and kept e621 sets (id, name), for the side panel.
@@ -263,6 +265,46 @@ pub fn e621_sets(engine: &Engine, tx: Sender<Msg>, login: String) {
         let _ = tx.send(Msg::Sets(cards.collect()));
         engine.wake();
     });
+}
+
+/// Beta (94): e621's pools, the last updated first, as pools page cards (`{id, name, count, browse: true}`).
+/// `query` is the address's search part (see `browse_query`) and comes back with the cards.
+pub fn e621_pools(engine: &Engine, tx: Sender<Msg>, query: String) {
+    if engine.store.flag("offlineMode") {
+        return;
+    }
+    let engine = engine.clone();
+    engine.rt.clone().spawn(async move {
+        let url = format!("https://e621.net/pools.json?{query}");
+        let pools = match net::get_text(&engine.client, &engine.store, &url).await {
+            Ok(body) => serde_json::from_str::<Value>(&body).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(),
+            Err(e) => {
+                let _ = tx.send(Msg::Notice(format!("e621's pools: {e}")));
+                vec![]
+            }
+        };
+        let _ = tx.send(Msg::Browsed(query, browse_cards(&pools)));
+        engine.wake();
+    });
+}
+
+/// Beta (94): the search part of e621's pools address: `name` anywhere in the pool's name, `category` series,
+/// collection or anything else for both; the last updated first, 100 of them.
+pub fn browse_query(name: &str, category: &str) -> String {
+    let mut query = "search%5Border%5D=updated_at&limit=100".to_string();
+    let words: Vec<&str> = name.split_whitespace().collect();
+    if !words.is_empty() {
+        query += &format!("&search%5Bname_matches%5D={}", urlencoding::encode(&format!("*{}*", words.join("*"))));
+    }
+    if matches!(category, "series" | "collection") {
+        query += &format!("&search%5Bcategory%5D={category}");
+    }
+    query
+}
+
+fn browse_cards(pools: &[Value]) -> Vec<Value> {
+    let card = |p: &Value| Some(serde_json::json!({"id": p["id"].as_u64()?, "name": p["name"].as_str()?.replace('_', " "), "count": p["post_count"].as_u64().unwrap_or(0), "browse": true}));
+    pools.iter().filter_map(card).collect()
 }
 
 /// Beta (29): the artist's own pages, as e621 and Danbooru list them: the active ones, web addresses only.
@@ -971,6 +1013,15 @@ pub fn parse_pool(body: &str) -> Option<Pool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browsing_e621_pools() {
+        assert_eq!(browse_query("", ""), "search%5Border%5D=updated_at&limit=100");
+        assert_eq!(browse_query(" dragon  fruit ", "series"), "search%5Border%5D=updated_at&limit=100&search%5Bname_matches%5D=%2Adragon%2Afruit%2A&search%5Bcategory%5D=series");
+        assert!(!browse_query("", "nonsense").contains("category"));
+        let answer: Value = serde_json::from_str(r#"[{"id":5,"name":"Dragon_Fruit","post_count":7},{"name":"no id"}]"#).unwrap();
+        assert_eq!(browse_cards(answer.as_array().unwrap()), [serde_json::json!({"id": 5, "name": "Dragon Fruit", "count": 7, "browse": true})]);
+    }
 
     #[test]
     fn your_e621_sets_for_the_side_panel() {
