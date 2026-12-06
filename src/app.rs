@@ -1195,7 +1195,7 @@ impl App {
 
     /// The picture on the screen is zoomed in: the wheel and two fingers move it instead of the slides.
     fn zoomed(&self) -> bool {
-        self.zoom.z > 1.0 && !self.out_of_sight() && self.current_ref().is_some_and(|s| self.copies_or(&s.file_url) == self.zoom.url)
+        self.zoom.z > 1.0 && !self.out_of_sight() && self.current_ref().is_some_and(|s| self.shown_url(s) == self.zoom.url)
     }
 
     /// The mosaic is the page on top.
@@ -1889,6 +1889,24 @@ impl App {
         downloads::display_url(&self.copies, url)
     }
 
+    /// The file a post is shown from: its offline copy first, then with the data saver (beta 47 + 48) the site's
+    /// sample of a picture or e621's 480p or 720p video, and the original otherwise. A gif's sample is a still, so a
+    /// gif stays whole. Downloads, copying and the wallpaper keep the original.
+    pub fn shown_url(&self, slide: &Slide) -> String {
+        let own = self.copies_or(&slide.file_url);
+        if own != slide.file_url || !self.flag("betaDataSaver") {
+            return own;
+        }
+        let [p480, p720] = &slide.video_samples;
+        let small = match slide.media_type {
+            MediaType::Image => slide.sample_file_url.as_ref(),
+            MediaType::Video if self.text("dataSaverVideo") == "480p" => p480.as_ref().or(p720.as_ref()),
+            MediaType::Video => p720.as_ref().or(p480.as_ref()),
+            _ => None,
+        };
+        small.filter(|u| !u.is_empty()).cloned().unwrap_or(own)
+    }
+
     /// Beta (35): the rest of the list in a random order (on the mosaic all of it). A search's later pages come
     /// shuffled too.
     fn shuffle(&mut self) {
@@ -2372,7 +2390,7 @@ impl App {
         }
         // A page over the slideshow: the video stops and the slide's clock starts over afterwards.
         let current = if self.out_of_sight() { None } else { self.current() };
-        let wanted = current.as_ref().filter(|s| s.media_type == MediaType::Video).map(|s| self.copies_or(&s.file_url));
+        let wanted = current.as_ref().filter(|s| s.media_type == MediaType::Video).map(|s| self.shown_url(s));
         // Only while the mosaic is the page on top; it asks again on every frame it is drawn.
         let preview = self.preview_video.take().filter(|_| self.show_mosaic && !self.show_settings && !self.show_pools);
         let previewing = wanted.is_none() && preview.is_some();
@@ -2391,7 +2409,7 @@ impl App {
             self.note_pool_place(&slide);
         }
         let is_video = slide.media_type == MediaType::Video;
-        let url = self.copies_or(&slide.file_url);
+        let url = self.shown_url(&slide);
         let settled = if is_video {
             true
         } else {
@@ -2506,15 +2524,16 @@ impl App {
             // A few behind too, for going back after opening a post from the mosaic.
             .skip(i.saturating_sub(BEHIND))
             .take(AHEAD + BEHIND)
-            .map(|(n, s)| (if n < i + 4 && s.media_type != MediaType::Video { s.file_url.clone() } else { String::new() }, s.preview_file_url.clone()))
+            .map(|(n, s)| (if n < i + 4 && s.media_type != MediaType::Video { self.shown_url(s) } else { String::new() }, self.copies_or(&s.preview_file_url)))
             .collect();
         for (full, preview) in wanted {
-            let (full, preview) = (self.copies_or(&full), self.copies_or(&preview));
             self.media.request(&self.engine, &full);
             self.media.request(&self.engine, &media::thumb(&preview));
         }
         // The next videos come ahead of their turn; the one on the screen is mpv's. (None while PuryFi censors.)
-        let videos: Vec<String> = self.list().iter().skip(i + 1).take(3).filter(|s| s.media_type == MediaType::Video && !self.flag("betaPuryfi")).map(|s| self.copies_or(&s.file_url)).collect();
+        // The data saver (beta 48) loads a video only when it is on the screen.
+        let ahead = if self.flag("betaDataSaver") { 0 } else { 3 };
+        let videos: Vec<String> = self.list().iter().skip(i + 1).take(ahead).filter(|s| s.media_type == MediaType::Video && !self.flag("betaPuryfi")).map(|s| self.shown_url(s)).collect();
         for url in videos.iter().filter(|url| super::net::web_url(url).is_some()) {
             self.media.request_video(&self.engine, url);
         }
@@ -3633,8 +3652,8 @@ impl App {
             self.front_page(ui, rect);
             return;
         };
-        if self.zoom.url != self.copies_or(&slide.file_url) {
-            self.zoom = Zoom::new(self.copies_or(&slide.file_url));
+        if self.zoom.url != self.shown_url(&slide) {
+            self.zoom = Zoom::new(self.shown_url(&slide));
         }
         if !self.zoomed() {
             self.wheel_slides(ui, &response);
@@ -3646,7 +3665,7 @@ impl App {
             return;
         }
         let t = tok(ui.ctx());
-        let url = self.copies_or(&slide.file_url);
+        let url = self.shown_url(&slide);
         let faved = self.fav.contains(&slide) && !self.bare();
         if slide.media_type == MediaType::Video && self.flag("betaPuryfi") {
             self.on_screen = OnScreen::default();
@@ -3856,7 +3875,7 @@ impl App {
                 continue;
             }
             // The whole picture if it is here, otherwise the thumbnail (always for a video).
-            let full = self.copies_or(&slide.file_url);
+            let full = self.shown_url(&slide);
             let thumb = media::thumb(&self.copies_or(&slide.preview_file_url));
             let is_full = slide.media_type != MediaType::Video && matches!(self.media.get(&full), Some(State::Ready(_)));
             let url = if is_full { full } else { thumb };

@@ -932,6 +932,7 @@ fn e621(c: &Config, post: &Value) -> Option<Slide> {
             || post["relationships"]["children"].as_array().is_some_and(|c| !c.is_empty()),
         sources: web_sources(post.get("sources").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)),
         deleted: post["flags"]["deleted"] == true,
+        video_samples: ["480p", "720p"].map(|q| str_of(&post["files"]["video"]["samples"][q], "url").map(String::from)),
     })
 }
 
@@ -1244,6 +1245,17 @@ mod tests {
         let small = body.replace("\"has_sample\":true", "\"has_sample\":false").replace("data/sample/b3/2f/b32f.jpg", "data/b3/2f/b32f.jpg");
         let s = &parse(&config(), Site::E621, &small).unwrap().0[0];
         assert_eq!(s.sample_file_url.as_deref(), Some("https://static1.e621.net/data/b3/2f/b32f.jpg"));
+    }
+
+    #[test]
+    fn e621_video_samples() {
+        let body = r#"[{"id":5,"rating":"s","tags":["cat"],"files":{"meta":{"md5":"c0","ext":"webm"},"original":{"url":"https://static1.e621.net/data/c0.webm"},
+          "video":{"samples":{"480p":{"url":"https://static1.e621.net/data/sample/c0_480p.mp4"},"720p":{"url":"https://static1.e621.net/data/sample/c0_720p.mp4"}}}}}]"#;
+        let s = &parse(&config(), Site::E621, body).unwrap().0[0];
+        assert_eq!(s.video_samples[0].as_deref(), Some("https://static1.e621.net/data/sample/c0_480p.mp4"));
+        assert_eq!(s.video_samples[1].as_deref(), Some("https://static1.e621.net/data/sample/c0_720p.mp4"));
+        // Not saved with a favorite.
+        assert!(!serde_json::to_string(s).unwrap().contains("480p"));
     }
 
     #[test]

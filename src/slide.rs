@@ -39,6 +39,9 @@ pub struct Slide {
     /// Where the artist posted it (http(s) only).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<String>,
+    /// e621's smaller copies of a video, 480p and 720p (beta 47, data saver). Not saved: a favorite plays the original.
+    #[serde(skip)]
+    pub video_samples: [Option<String>; 2],
     /// Rated explicit by its site (the mosaic's blur, beta). Saved only when it is.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub explicit: bool,

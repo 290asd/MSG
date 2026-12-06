@@ -50,6 +50,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Slideshow", "betaShuffle", "Shuffle any list, from a hotkey or the side panel"),
     ("Slideshow", "betaTempoKeys", "+ and − change the seconds a slide"),
     ("Slideshow", "betaVideoKeys", "Videos from the keyboard: Shift+← and Shift+→ go 5 s back and forward, [ and ] change the speed (0.25× to 3×, until MSG closes)"),
+    ("Slideshow", "betaDataSaver", "Data saver for a slow connection: the sites' smaller copies of pictures instead of the originals (not gifs), e621's videos at 480p or 720p, and no videos loaded ahead (downloads stay original)"),
     ("Slideshow", "betaFileActions", "Copy the post's link and show the file in its folder, from hotkeys or the side panel"),
     ("Sites & accounts", "betaPhilomena", "Furbooru, Manebooru and Ponybooru among the sites (Philomena sites like Derpibooru)"),
     ("Sites & accounts", "betaWallhaven", "Wallhaven among the sites: wallpapers, safe and sketchy ones (its search gives no tags, so the blacklist sees only the category)"),
@@ -1071,6 +1072,7 @@ impl App {
             "betaTransitions" if on => pick(self, ui, "Transition", "transition", &super::app::TRANSITIONS, 0),
             "betaKenBurns" if on => pick(self, ui, "Movement", "kenBurns", &super::app::KEN_BURNS, 3),
             "betaFitModes" if on => pick(self, ui, "Fit", "fitMode", &super::app::FIT_MODES, 0),
+            "betaDataSaver" if on => pick(self, ui, "e621 videos", "dataSaverVideo", &[("720p", "720p"), ("480p", "480p")], 0),
             // Beta (122): a copy of this exe as MSG.scr, which Windows's right-click Install takes as the screensaver.
             "betaScreensaver" if on => {
                 theme::row(ui, "MSG.scr in MSG's local folder", |ui| {
@@ -1826,7 +1828,7 @@ impl App {
                 let (gif, veiled) = (slide.media_type == MediaType::Gif, blur && slide.explicit);
                 let gone = slide.deleted && show_deleted;
                 // A gif or video under the pointer moves in its tile (after a moment, so a pass over the mosaic loads nothing).
-                let motion = (hovered && (video || gif)).then(|| super::downloads::display_url(&self.copies, &slide.file_url));
+                let motion = (hovered && (video || gif)).then(|| self.shown_url(slide));
                 let artist = if hovered { artist_of(slide).map(|a| (a, slide.site_id.clone())) } else { None };
                 if hovered && super::favorites::lacks_tag_groups(slide) {
                     hovered_post = Some(slide.clone());
