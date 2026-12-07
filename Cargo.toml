@@ -35,6 +35,10 @@ libloading = "0.9.0"
 raw-window-handle = "0.6"
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 rmpv = "1.3.1"
+# JPEG XL (IDEAS.md 54): image 0.25 has no decoder for it. AVIF goes through Windows (WIC), as image decodes it only with the C dav1d.
+jxl-oxide = { version = "0.12", features = ["image"] }
+# WIC: AVIF (needs the AV1 Video Extension, which Windows 11 usually has) and anything else Windows can decode.
+windows = { version = "0.62", features = ["Win32_Graphics_Imaging", "Win32_System_Com"] }
 
 # build.rs: the exe's icon (img/msg_icon.ico). Needs rc.exe from the Windows SDK, which the C++ Build Tools bring.
 [build-dependencies]

@@ -214,12 +214,12 @@ pub async fn bytes(engine: &Engine, url: &str) -> Result<Vec<u8>, String> {
 /// else (a gif's first frame, WebP …) as PNG. Two names in turn, as Windows may keep showing a file it was given
 /// before; the other one goes.
 pub fn wallpaper_file(dir: &std::path::Path, bytes: &[u8]) -> Result<PathBuf, String> {
-    let (ending, data) = match image::guess_format(bytes).map_err(|_| "not a picture".to_string())? {
-        image::ImageFormat::Jpeg => ("jpg", bytes.to_vec()),
-        image::ImageFormat::Png => ("png", bytes.to_vec()),
+    let (ending, data) = match image::guess_format(bytes) {
+        Ok(image::ImageFormat::Jpeg) => ("jpg", bytes.to_vec()),
+        Ok(image::ImageFormat::Png) => ("png", bytes.to_vec()),
         _ => {
             let mut png = Vec::new();
-            image::load_from_memory(bytes).map_err(|e| e.to_string())?.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+            load(bytes)?.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
             ("png", png)
         }
     };
@@ -506,8 +506,7 @@ pub fn paint(ui: &egui::Ui, rect: egui::Rect, texture: &TextureHandle, size: [us
 
 fn decode(bytes: &[u8]) -> Result<Decoded, String> {
     use image::AnimationDecoder;
-    let format = image::guess_format(bytes).map_err(|_| "not a picture".to_string())?;
-    if format == image::ImageFormat::Gif {
+    if image::guess_format(bytes).is_ok_and(|f| f == image::ImageFormat::Gif) {
         let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
         let (mut frames, mut size) = (vec![], 0);
         // A long or big animation stops at the limit: every frame is kept decoded.
@@ -527,13 +526,50 @@ fn decode(bytes: &[u8]) -> Result<Decoded, String> {
             return Ok(Decoded::Frames(frames));
         }
     }
-    let image = image::load_from_memory_with_format(bytes, format).map_err(|e| e.to_string())?;
-    Ok(Decoded::Frames(vec![(to_color(shrink(image)), Duration::ZERO)]))
+    Ok(Decoded::Frames(vec![(to_color(shrink(load(bytes)?)), Duration::ZERO)]))
+}
+
+/// A still picture in any format MSG knows: the image crate's, JPEG XL (jxl-oxide) and, through Windows (WIC),
+/// AVIF and whatever else Windows has a decoder for (IDEAS.md 54).
+pub fn load(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    if let Ok(image) = image::load_from_memory(bytes) {
+        return Ok(image);
+    }
+    // A bare codestream starts FF 0A, the container with its box "JXL ".
+    if bytes.starts_with(&[0xFF, 0x0A]) || bytes.get(4..8) == Some(b"JXL ") {
+        let decoder = jxl_oxide::integration::JxlDecoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+        return image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string());
+    }
+    wic(bytes).map_err(|_| match bytes.get(4..12) {
+        Some(b"ftypavif" | b"ftypavis") => "AVIF needs Windows' AV1 Video Extension".to_string(),
+        _ => "not a picture".to_string(),
+    })
+}
+
+fn wic(bytes: &[u8]) -> windows::core::Result<image::DynamicImage> {
+    use windows::Win32::Graphics::Imaging::*;
+    use windows::Win32::System::Com::*;
+    // SAFETY: plain COM calls; the stream reads `bytes` only while they live here. A thread already in another
+    // apartment (CoInitializeEx fails) can still create the in-process factory.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let stream = factory.CreateStream()?;
+        stream.InitializeFromMemory(bytes)?;
+        let frame = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
+        let rgba = factory.CreateFormatConverter()?;
+        rgba.Initialize(&frame, &GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+        let (mut w, mut h) = (0, 0);
+        rgba.GetSize(&mut w, &mut h)?;
+        let mut pixels = vec![0u8; w as usize * h as usize * 4];
+        rgba.CopyPixels(std::ptr::null(), w * 4, &mut pixels)?;
+        Ok(image::DynamicImage::ImageRgba8(image::RgbaImage::from_raw(w, h, pixels).ok_or_else(windows::core::Error::empty)?))
+    }
 }
 
 // A thumbnail of a file: the first frame, at most THUMB_SIDE on its longer side.
 fn decode_thumb(bytes: &[u8]) -> Result<Decoded, String> {
-    let image = image::load_from_memory(bytes).map_err(|_| "not a picture".to_string())?;
+    let image = load(bytes)?;
     let image = if image.width() > THUMB_SIDE || image.height() > THUMB_SIDE { image.thumbnail(THUMB_SIDE, THUMB_SIDE) } else { image };
     Ok(Decoded::Frames(vec![(to_color(image), Duration::ZERO)]))
 }
@@ -585,6 +621,17 @@ mod tests {
         assert!(third.ends_with("wallpaper-a.jpg") && !second.exists());
         assert!(wallpaper_file(&dir, b"<html>").is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn jpeg_xl_and_avif_are_decoded() {
+        // 40×30 frames of ffmpeg's testsrc (libjxl, libaom). AVIF goes through Windows and needs the AV1 Video Extension.
+        for bytes in [&include_bytes!("../tests/pictures/t.jxl")[..], &include_bytes!("../tests/pictures/t.avif")[..]] {
+            let picture = load(bytes).unwrap().into_rgba8();
+            assert_eq!(picture.dimensions(), (40, 30));
+            assert!(picture.pixels().any(|p| p != picture.get_pixel(0, 0)), "a blank picture");
+        }
+        assert_eq!(load(b"not a picture at all").unwrap_err(), "not a picture");
     }
 
     #[test]

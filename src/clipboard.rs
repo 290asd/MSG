@@ -39,9 +39,9 @@ fn dib(image: &image::RgbaImage) -> Vec<u8> {
     out
 }
 
-/// Puts the picture in `bytes` (any format the image crate reads) on the clipboard.
+/// Puts the picture in `bytes` (any format `media::load` reads) on the clipboard.
 pub fn copy_picture(bytes: &[u8]) -> Result<(), String> {
-    let image = image::load_from_memory(bytes).map_err(|_| "not a picture".to_string())?.to_rgba8();
+    let image = super::media::load(bytes)?.to_rgba8();
     let data = dib(&image);
     // SAFETY: the memory is ours until SetClipboardData takes it; it is freed only if that fails.
     unsafe {

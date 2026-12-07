@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-pub const IMAGE_EXTENSIONS: [&str; 7] = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "avif"];
+pub const IMAGE_EXTENSIONS: [&str; 8] = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "jxl"];
 pub const VIDEO_EXTENSIONS: [&str; 5] = ["webm", "mp4", "m4v", "mov", "ogv"];
 const MAX_LOCAL_FILES: usize = 50_000; // per folder, so a big one doesn't crowd out the others
 
