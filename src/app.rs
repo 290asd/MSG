@@ -558,6 +558,8 @@ pub struct App {
     alert: Option<String>,
     /// The way the last move went (1 or -1): a picture that can't be loaded is passed over the same way.
     step: i64,
+    /// Beta (41): the next page of the pool is on the screen beside this one, so a move goes two pages.
+    spread: bool,
     /// Pictures passed over in a row (tick, SKIP_RUN).
     skipped: u32,
     // Testing aid: MSG_SHOT=<png> takes a screenshot after MSG_SHOT_AFTER seconds (default 12) and quits; MSG_SEARCH=<tags> searches at start.
@@ -689,6 +691,7 @@ impl App {
             sound_cut: false,
             alert: None,
             step: 1,
+            spread: false,
             skipped: 0,
             hook: std::env::var_os("MSG_SHOT").map(|p| (p.into(), Instant::now(), false)),
             script: std::env::var("MSG_SCRIPT").ok().map(|text| {
@@ -1228,6 +1231,8 @@ impl App {
         if delta != 0 {
             self.step = delta.signum();
         }
+        // Beta (41): a page at a time would show the right-hand page again on the left.
+        let delta = if self.spread && !self.out_of_sight() && delta.abs() == 1 { delta * 2 } else { delta };
         let i = self.idx() as i64 + delta;
         // Past the end: on to the start (favorites), or stay while more is loading.
         let i = if i >= len {
@@ -2492,6 +2497,10 @@ impl App {
                 }
             }
         }
+        // Beta (41): two pages on the screen, the time of two.
+        if self.spread {
+            wait *= 2.0;
+        }
         // Beta (39): a long picture as long as it takes to go down it.
         if let Some(ratio) = self.long_picture(slide, url) {
             wait *= (ratio / 1.5).max(1.0);
@@ -3644,7 +3653,44 @@ impl App {
         }
     }
 
+    /// Beta (41): a pool read in a wide window shows two upright pages side by side like an open book, this one on
+    /// the left and the next on the right, meeting in the middle. Only when both pictures are here, and not zoomed.
+    fn draw_spread(&mut self, ui: &egui::Ui, rect: egui::Rect, slide: &Slide) -> bool {
+        self.spread = false;
+        if !self.flag("betaSpread") || self.pool_being_read().is_none() || rect.width() <= rect.height() || self.zoom.z > 1.0 {
+            return false;
+        }
+        let Some(next) = self.list().get(self.idx() + 1).cloned() else { return false };
+        let upright = |app: &mut Self, s: &Slide| -> Option<Vec2> {
+            let url = app.shown_url(s);
+            let Some(State::Ready(p)) = app.media.get(&url).filter(|_| s.media_type != MediaType::Video) else { return None };
+            let size = Vec2::new(p.size[0] as f32, p.size[1] as f32);
+            // A long strip (beta 39) would be a sliver: it goes down the screen on its own.
+            (size.y > size.x && size.y < size.x * 2.5).then_some(size)
+        };
+        let (Some(left), Some(right)) = (upright(self, slide), upright(self, &next)) else { return false };
+        self.spread = true;
+        self.on_screen = OnScreen::default();
+        let spine = rect.center().x;
+        let page = |size: Vec2, left_side: bool| {
+            let size = size * (rect.width() / 2.0 / size.x).min(rect.height() / size.y);
+            let x = if left_side { spine - size.x } else { spine };
+            egui::Rect::from_min_size(egui::pos2(x, rect.center().y - size.y / 2.0), size)
+        };
+        let elapsed = self.shown_at.map(|t| t.elapsed()).unwrap_or_default();
+        let bare = self.bare();
+        for (s, size, left_side) in [(slide, left, true), (&next, right, false)] {
+            let place = page(size, left_side);
+            self.draw_picture(ui, place, &self.shown_url(s), 1.0, elapsed);
+            if self.fav.contains(s) && !bare {
+                fave_mark(ui, place);
+            }
+        }
+        true
+    }
+
     fn viewer(&mut self, ui: &mut egui::Ui) {
+        self.spread = false;
         let rect = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(rect, Sense::click_and_drag());
         let Some(slide) = self.current() else {
@@ -3680,7 +3726,13 @@ impl App {
             }
             return;
         }
-        let elapsed = self.shown_at.map(|t| t.elapsed()).unwrap_or_default();
+        if self.draw_spread(ui, rect, &slide) {
+            if response.secondary_clicked() {
+                self.copy_picture(&slide);
+            }
+            return;
+        }
+        let elapsed =self.shown_at.map(|t| t.elapsed()).unwrap_or_default();
         let thumb = media::thumb(&self.copies_or(&slide.preview_file_url));
         // The picture, or until it has come the thumbnail, which is usually here already.
         let (mut showing, mut place) = (String::new(), egui::Rect::NOTHING);

@@ -69,6 +69,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Favorites", "betaPoolPages", "New pages in saved pools: +3 on the pool's cover, until it is opened"),
     ("Favorites", "betaBrowsePools", "Browse e621's pools on the Pools page: the last updated first, by name, series or collection"),
     ("Favorites", "betaPoolPlace", "Saved pools remember the page you read last and open at it (Shift+click: from the first page)"),
+    ("Favorites", "betaSpread", "Pools as an open book: in a wide window two upright pages side by side, and the slides go two pages at a time"),
     ("Favorites", "betaCleanup", "Clean up favorites: Delete removes the favorite on the screen at once, Ctrl+Z puts it back"),
     ("Downloads & storage", "betaDownloadFaves", "A download becomes a favorite too"),
     ("Downloads & storage", "betaNameTemplate", "Name downloads from a template, like {artist}/{id}.{ext}"),
