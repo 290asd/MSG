@@ -625,9 +625,13 @@ mod tests {
 
     #[test]
     fn jpeg_xl_and_avif_are_decoded() {
-        // 40×30 frames of ffmpeg's testsrc (libjxl, libaom). AVIF goes through Windows and needs the AV1 Video Extension.
+        // 40×30 frames of ffmpeg's testsrc (libjxl, libaom). AVIF goes through Windows and needs the AV1 Video Extension,
+        // which CI's Windows doesn't have: there it must say so instead.
         for bytes in [&include_bytes!("../tests/pictures/t.jxl")[..], &include_bytes!("../tests/pictures/t.avif")[..]] {
-            let picture = load(bytes).unwrap().into_rgba8();
+            let picture = match load(bytes) {
+                Err(e) if e == "AVIF needs Windows' AV1 Video Extension" => continue,
+                result => result.unwrap().into_rgba8(),
+            };
             assert_eq!(picture.dimensions(), (40, 30));
             assert!(picture.pixels().any(|p| p != picture.get_pixel(0, 0)), "a blank picture");
         }
