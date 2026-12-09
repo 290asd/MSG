@@ -354,6 +354,25 @@ fn transition(style: &str, k: f32, forward: bool, was: egui::Rect, now: egui::Re
     }
 }
 
+/// Beta (92): a band from `x0` to `x1` down `rect`, its colour going from `c0` to `c1`.
+fn shade(painter: &egui::Painter, rect: egui::Rect, (x0, c0): (f32, Color32), (x1, c1): (f32, Color32)) {
+    let mut mesh = egui::Mesh::default();
+    for (x, y, c) in [(x0, rect.top(), c0), (x1, rect.top(), c1), (x1, rect.bottom(), c1), (x0, rect.bottom(), c0)] {
+        mesh.colored_vertex(egui::pos2(x, y), c);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(mesh);
+}
+
+/// Beta (92): where a page being turned `e` (0–1) of the way is folded, and where its folded-over back ends:
+/// the fold goes from its outer edge (`far`) to the inner one (`near`), and the flap is as wide as what is turned.
+fn page_fold(near: f32, far: f32, e: f32) -> (f32, f32) {
+    let fold = far + (near - far) * e;
+    let flap = 2.0 * fold - far;
+    (fold, if far > near { flap.max(near) } else { flap.min(near) })
+}
+
 /// The slide's clock going again after a pause that began at `stopped`: it goes on from where it stood (from
 /// nothing, for a slide that came while paused).
 fn resumed(shown: Instant, stopped: Instant, now: Instant) -> Instant {
@@ -3644,9 +3663,35 @@ impl App {
         self.draw_picture(&cut, place, url, alpha, elapsed);
     }
 
+    /// Beta (92): a pool's pages are turned like paper, and dragged across to turn them.
+    fn page_turns(&self) -> bool {
+        self.flag("betaPageTurn") && self.pool_being_read().is_some()
+    }
+
+    /// Beta (92): the old page lies over the new one and folds away from its outer edge (the right going forward,
+    /// the left going back), its back a pale flap and its shadow on the page below.
+    fn draw_turn(&mut self, ui: &mut egui::Ui, k: f32, (was, was_rect): (&str, egui::Rect), (now, place): (&str, egui::Rect), area: egui::Rect, elapsed: Duration) {
+        let e = k * k * (3.0 - 2.0 * k);
+        self.draw_picture(ui, place, now, 1.0, elapsed);
+        let (near, far) = if self.on_screen.forward { (was_rect.left(), was_rect.right()) } else { (was_rect.right(), was_rect.left()) };
+        let (fold, flap) = page_fold(near, far, e);
+        let band = egui::Rect::from_x_y_ranges(near.min(fold)..=near.max(fold), was_rect.y_range()).intersect(area);
+        self.draw_clipped(ui, (was_rect, 1.0, band), was, elapsed);
+        let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+        let rows = was_rect.intersect(area);
+        let out = if far > near { 1.0 } else { -1.0 };
+        shade(&painter, rows, (fold, Color32::from_black_alpha((120.0 * (1.0 - e)) as u8)), (fold + out * 36.0, Color32::TRANSPARENT));
+        if (fold - flap).abs() > 0.5 {
+            shade(&painter, rows, (fold, Color32::from_gray(250)), (flap, Color32::from_gray(196)));
+            shade(&painter, rows, (flap, Color32::from_black_alpha(70)), (flap - out * 14.0, Color32::TRANSPARENT));
+        }
+    }
+
     /// Beta (32): the transition chosen in Settings › Beta, else (and for a style no longer offered) the fade.
     fn transition_style(&self) -> &'static str {
-        if self.flag("betaTransitions") && self.text("transition") == "slide" {
+        if self.page_turns() {
+            "turn"
+        } else if self.flag("betaTransitions") && self.text("transition") == "slide" {
             "slide"
         } else {
             "fade"
@@ -3726,13 +3771,20 @@ impl App {
             }
             return;
         }
+        // Beta (92): a page dragged across turns, right to left to the next one.
+        if self.page_turns() && self.zoom.z <= 1.0 && response.drag_stopped() {
+            let dx = ui.input(|i| i.pointer.press_origin().zip(i.pointer.latest_pos()).map(|(a, b)| b.x - a.x)).unwrap_or(0.0);
+            if dx.abs() > rect.width() * 0.08 {
+                self.move_by(if dx < 0.0 { 1 } else { -1 });
+            }
+        }
         if self.draw_spread(ui, rect, &slide) {
             if response.secondary_clicked() {
                 self.copy_picture(&slide);
             }
             return;
         }
-        let elapsed =self.shown_at.map(|t| t.elapsed()).unwrap_or_default();
+        let elapsed = self.shown_at.map(|t| t.elapsed()).unwrap_or_default();
         let thumb = media::thumb(&self.copies_or(&slide.preview_file_url));
         // The picture, or until it has come the thumbnail, which is usually here already.
         let (mut showing, mut place) = (String::new(), egui::Rect::NOTHING);
@@ -3792,7 +3844,7 @@ impl App {
         }
         self.on_screen.rect = place;
         // Beta (32): snappy, about a fifth of a second with the Fast animations.
-        let length = theme::smooth() * if self.flag("betaTransitions") { 2.0 } else { 1.0 };
+        let length = theme::smooth() * if self.on_screen.style == "turn" { 3.0 } else if self.flag("betaTransitions") { 2.0 } else { 1.0 };
         let k = match (self.on_screen.at, length > 0.0 && !self.on_screen.was.is_empty()) {
             (Some(at), true) => (at.elapsed().as_secs_f32() / length).min(1.0),
             _ => 1.0,
@@ -3800,9 +3852,13 @@ impl App {
         if k < 1.0 {
             ui.ctx().request_repaint();
             let (was, was_rect) = (self.on_screen.was.clone(), self.on_screen.was_rect);
-            let [old, new] = transition(self.on_screen.style, k, self.on_screen.forward, was_rect, place, rect);
-            self.draw_clipped(ui, old, &was, elapsed);
-            self.draw_clipped(ui, new, &showing, elapsed);
+            if self.on_screen.style == "turn" {
+                self.draw_turn(ui, k, (&was, was_rect), (&showing, place), rect, elapsed);
+            } else {
+                let [old, new] = transition(self.on_screen.style, k, self.on_screen.forward, was_rect, place, rect);
+                self.draw_clipped(ui, old, &was, elapsed);
+                self.draw_clipped(ui, new, &showing, elapsed);
+            }
         } else {
             self.draw_picture(ui, place, &showing, 1.0, elapsed);
             if self.flag("betaNotes") && !self.bare() {
@@ -4784,6 +4840,12 @@ mod tests {
         }
         // Back to the one before, the new one comes from the left.
         assert!(transition("slide", 0.0, false, was, now, area)[1].0.right() <= area.left());
+        // Beta (92): a page turned forward folds from its right edge to its left, the flap within the page.
+        assert_eq!(page_fold(0.0, 100.0, 0.0), (100.0, 100.0));
+        assert_eq!(page_fold(0.0, 100.0, 0.25), (75.0, 50.0));
+        assert_eq!(page_fold(0.0, 100.0, 0.75), (25.0, 0.0));
+        assert_eq!(page_fold(0.0, 100.0, 1.0), (0.0, 0.0));
+        assert_eq!(page_fold(100.0, 0.0, 0.25), (25.0, 50.0));
     }
 
     #[test]
