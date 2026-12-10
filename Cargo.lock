@@ -2464,7 +2464,7 @@ dependencies = [
 
 [[package]]
 name = "msg"
-version = "2.8.0-beta.19"
+version = "2.8.0-beta.20"
 dependencies = [
  "chrono",
  "eframe",
