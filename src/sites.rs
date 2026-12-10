@@ -933,6 +933,7 @@ fn e621(c: &Config, post: &Value) -> Option<Slide> {
         sources: web_sources(post.get("sources").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)),
         deleted: post["flags"]["deleted"] == true,
         video_samples: ["480p", "720p"].map(|q| str_of(&post["files"]["video"]["samples"][q], "url").map(String::from)),
+        description: str_of(post, "description").unwrap_or("").trim().into(),
     })
 }
 
@@ -1026,6 +1027,7 @@ fn philomena(c: &Config, site: Site, post: &Value) -> Option<Slide> {
         file_url: full,
         id,
         sources: web_sources(post.get("source_urls").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).chain(str_of(post, "source_url"))),
+        description: str_of(post, "description").unwrap_or("").trim().into(),
         ..Default::default()
     })
 }
@@ -1261,11 +1263,13 @@ mod tests {
     #[test]
     fn post_links() {
         let body = r#"[{"id":4,"rating":"s","files":{"meta":{"md5":"b","ext":"jpg"},"original":{"url":"https://static1.e621.net/data/b.jpg"}},
-          "tags":["cat"],"pools":[59400],"relationships":{"parent_id":3,"children":[]},
+          "tags":["cat"],"pools":[59400],"relationships":{"parent_id":3,"children":[]},"description":"  A cat.\n",
           "sources":["https://www.furaffinity.net/view/1/","-https://gone.example/","file:///C:/x","not a url"]}]"#;
         let s = &parse(&config(), Site::E621, body).unwrap().0[0];
         assert_eq!((s.pools.as_slice(), s.parent, s.sources.as_slice()), (&[59400][..], Some(3), &["https://www.furaffinity.net/view/1/".to_string()][..]));
         assert_eq!(s.family_search().as_deref(), Some("~id:3 ~parent:3 order:id_asc"));
+        assert_eq!(s.description, "A cat.");
+        assert!(!serde_json::to_string(s).unwrap().contains("A cat"));
         let body = r#"[{"id":5,"rating":"g","file_url":"/a.png","tag_string":"a","has_children":true,"source":"https://x.com/a/status/1"}]"#;
         let s = &parse(&config(), Site::Danbooru, body).unwrap().0[0];
         assert_eq!((s.parent, s.sources.len()), (None, 1));

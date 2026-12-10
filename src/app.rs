@@ -3528,6 +3528,12 @@ impl App {
             if !links.is_empty() {
                 ui.add_space(theme::S2);
             }
+            // Beta (44): the uploader's description, as the site wrote it (e621's DText marks stay).
+            if !slide.description.is_empty() && self.flag("betaDescription") {
+                ui.label(RichText::new("DESCRIPTION").font(theme::medium(10.5)).color(t.muted));
+                ui.add(egui::Label::new(RichText::new(&slide.description).color(t.text)).wrap());
+                ui.add_space(theme::S2);
+            }
             // Beta (82): the collections; those this post is in are lit, and a click puts it in or takes it out.
             if let Some(collections) = &collections {
                 let key = post_key(slide);

@@ -38,6 +38,7 @@ const BETA: &[(&str, &str, &str)] = &[
     ("Filtering", "betaBlacklistLines", "Blacklist as on e621: a line hides a post when all of it matches, with -tag, ~tag, rating:, type: and score:"),
     ("Slideshow", "betaLongImages", "Long pictures (comic strips, webtoons) fitted to the width and gone down while they are shown, for longer"),
     ("Slideshow", "betaNotes", "Notes and translations over the picture (e621, Danbooru): the pointer over a box shows its text"),
+    ("Slideshow", "betaDescription", "The post's description in the side panel, above its tags (e621 and Philomena sites; not for favorites)"),
     ("Slideshow", "betaScreensaver", "A screensaver: MSG.scr shows your favorites while the computer rests"),
     ("Slideshow", "betaSecondScreen", "Two screens: the slideshow in a window of its own on the other screen, and the mosaic here follows it row by row (a click shows that picture there)"),
     ("Slideshow", "betaWallpaper", "The picture as your desktop's wallpaper (B, or the side panel's button), and a random favorite there every so often"),

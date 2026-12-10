@@ -42,6 +42,9 @@ pub struct Slide {
     /// e621's smaller copies of a video, 480p and 720p (beta 47, data saver). Not saved: a favorite plays the original.
     #[serde(skip)]
     pub video_samples: [Option<String>; 2],
+    /// The uploader's description (e621, Philomena; beta 44). Not saved: it would swell settings.json.
+    #[serde(skip)]
+    pub description: String,
     /// Rated explicit by its site (the mosaic's blur, beta). Saved only when it is.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub explicit: bool,
