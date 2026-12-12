@@ -101,6 +101,8 @@ pub struct Config {
     pub questionable: bool,
     pub safe: bool,
     pub blacklist: HashSet<String>,
+    /// Hottest in hot order (e621's own; the other sites' pages ordered the same way here).
+    pub hot_rank: bool,
     pub derpibooru_key: String,
     pub tantabus_key: String,
     pub gelbooru_user: String,
@@ -191,6 +193,8 @@ pub struct Cursor {
     pub ids: Option<Vec<u64>>,
     /// What the filters hid from this site so far (Hidden).
     pub hidden: Hidden,
+    /// Posts a page: the site's own (Site::page_limit), or e621's most for For you, so its order has more to choose from.
+    pub limit: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -202,7 +206,7 @@ pub struct Pool {
 
 impl Cursor {
     pub fn new(site: Site) -> Cursor {
-        Cursor { site, page: 0, exhausted: false, pool: None, query: None, ids: None, hidden: [0; 3] }
+        Cursor { site, page: 0, exhausted: false, pool: None, query: None, ids: None, hidden: [0; 3], limit: site.page_limit() }
     }
 }
 
@@ -323,8 +327,16 @@ pub fn pool_url(id: u64) -> String {
 /// The address of the next page of results, or None when there is nothing to ask a server (own folders).
 pub fn request_url(c: &Config, cursor: &Cursor, search: &str) -> Option<String> {
     let site = cursor.site;
+    // Algorithms (27): e621 puts Hottest in its own hot order (session::hotness orders the others).
+    let hot;
+    let search = if c.hot_rank && site == Site::E621 && search.contains("hot:") {
+        hot = search.replace("order:score", "order:hot");
+        hot.as_str()
+    } else {
+        search
+    };
     let page = cursor.page + 1;
-    let limit = site.page_limit();
+    let limit = cursor.limit;
     let base = site.url();
     let query = enc(&site_query(site, search));
     Some(match site {
@@ -668,6 +680,17 @@ fn dapi_post(c: &Config, site: Site, field: &dyn Fn(&str) -> String) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hottest_in_e621s_hot_order() {
+        let ranked = Config { hot_rank: true, ..config() };
+        let url = |c: &Config, site: Site, text: &str| request_url(c, &Cursor::new(site), text).unwrap();
+        assert!(url(&ranked, Site::E621, "order:score hot:week").contains("order%3Ahot"));
+        assert!(url(&config(), Site::E621, "order:score hot:week").contains("order%3Ascore"));
+        // Only Hottest, and only e621 asks for it; the others are ordered here.
+        assert!(url(&ranked, Site::E621, "fox order:score").contains("order%3Ascore"));
+        assert!(url(&ranked, Site::Danbooru, "order:score hot:week").contains("order%3Ascore"));
+    }
 
     #[test]
     fn hot_terms_become_age_filters() {

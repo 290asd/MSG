@@ -39,6 +39,7 @@ pub fn config(store: &Store) -> Config {
         questionable: flag("includeQuestionable"),
         safe: flag("includeSafe"),
         blacklist: text("blacklist").split_whitespace().map(String::from).collect(),
+        hot_rank: flag("hotRank"),
         derpibooru_key: text("derpibooruApiKey"),
         tantabus_key: text("tantabusApiKey"),
         gelbooru_user: text("gelbUserId"),
@@ -84,6 +85,9 @@ pub enum Msg {
     Suggestions { token: u64, tags: Vec<(String, u64)> },
     /// libmpv was fetched (update::install_mpv): the window makes the video player now.
     VideoReady,
+    /// The For you page's searches and ranking, for the search of `generation`, what they were made
+    /// of (for its chart), and the tag it tries out.
+    ForYou { generation: u64, queries: Vec<String>, ranking: Arc<Ranking>, tags: ForYouTags, trial: Option<String> },
 }
 
 /// Asks the sites for tags starting with `word`: together, the most used first. A site that fails is just left out.
@@ -147,6 +151,8 @@ pub struct Search {
     pub home: Option<String>,
     /// Pages in a row that added nothing (all hidden or seen): the window reads on by itself only up to DRY_PAGES.
     pub dry: usize,
+    /// For you's order; each page comes ordered by it, without the favorites.
+    pub rank: Option<Arc<Ranking>>,
 }
 
 /// How many pages that add nothing are read on without the user scrolling: a blacklist that hides everything
@@ -170,7 +176,18 @@ impl Search {
             include_dupes: store.flag("includeDupes"),
             home: None,
             dry: 0,
+            rank: None,
         }
+    }
+
+    /// Algorithms (24): the For you page's searches (on e621) and order, once they are worked out.
+    pub fn take_for_you(&mut self, queries: Vec<String>, rank: Arc<Ranking>, trial: Option<String>) {
+        // The tag on trial: a few of its best posts of the month.
+        let trial = trial.map(|tag| Cursor { query: Some(format!("{tag} order:score date:month")), limit: TRIAL_PAGE, ..Cursor::new(Site::E621) });
+        self.cursors = queries.into_iter().map(|q| Cursor { query: Some(q), limit: FOR_YOU_PAGE, ..Cursor::new(Site::E621) }).chain(trial).collect();
+        self.basis = self.cursors.iter().map(|c| (c.query.clone(), c.site)).collect();
+        self.rank = Some(rank);
+        self.loading = false;
     }
 
     /// Reads what Hydrus keeps under `tag` before the sites.
@@ -185,8 +202,15 @@ impl Search {
     /// e621's one-word entries go together as `~a ~b …`, 40 words a search (e621's limit): 65 artists are two
     /// requests, not 65 at two a second, so the whole list comes at once.
     pub fn many(generation: u64, entries: &[(String, Vec<Site>)], store: &Store) -> Search {
-        const OR_MAX: usize = 40;
+        Search::many_with(generation, entries, store, "")
+    }
+
+    /// The followed searches, each with `extra` words after it (algorithms 25: Hottest's order and age), the e621
+    /// ones together as `~a ~b …` within e621's 40 words.
+    pub fn many_with(generation: u64, entries: &[(String, Vec<Site>)], store: &Store, extra: &str) -> Search {
+        let or_max = 40 - extra.split_whitespace().count().min(39);
         let one_word = |t: &str| !t.is_empty() && !t.contains(char::is_whitespace) && !t.starts_with(['-', '~']) && !t.contains([':', '*']);
+        let with = |query: String| if extra.is_empty() { query } else { format!("{query} {extra}") };
         let mut search = Search::new(generation, "", vec![], store);
         let mut words = vec![];
         for (tags, sites) in entries {
@@ -194,11 +218,11 @@ impl Search {
                 if *site == Site::E621 && one_word(tags) {
                     words.push(format!("~{tags}"));
                 } else {
-                    search.cursors.push(Cursor { query: Some(tags.clone()), ..Cursor::new(*site) });
+                    search.cursors.push(Cursor { query: Some(with(tags.clone())), ..Cursor::new(*site) });
                 }
             }
         }
-        search.cursors.extend(words.chunks(OR_MAX).map(|w| Cursor { query: Some(w.join(" ")), ..Cursor::new(Site::E621) }));
+        search.cursors.extend(words.chunks(or_max).map(|w| Cursor { query: Some(with(w.join(" "))), ..Cursor::new(Site::E621) }));
         search.basis = search.cursors.iter().map(|c| (c.query.clone(), c.site)).collect();
         search
     }
@@ -239,7 +263,8 @@ impl Search {
         let home_first = self.cursors.iter().any(|c| !c.exhausted && is_home(c));
         let (cursors, finished) = std::mem::take(&mut self.cursors).into_iter().partition(|c| !c.exhausted && (!home_first || is_home(c)));
         self.cursors = finished;
-        let (cfg, text, generation, engine) = (self.cfg.clone(), self.text.clone(), self.generation, engine.clone());
+        // For you (algorithms 24) orders its search and follows together: no early batch, or follows could come first.
+        let (cfg, text, generation, engine, early) = (self.cfg.clone(), self.text.clone(), self.generation, engine.clone(), self.rank.is_none());
         engine.rt.clone().spawn(async move {
             let tasks: Vec<_> = cursors
                 .into_iter()
@@ -268,7 +293,7 @@ impl Search {
                     part.warnings.extend(warning);
                 }
                 let last = n + 1 == total;
-                if last || (!sent_early && start.elapsed() >= EARLY && !part.slides.is_empty()) {
+                if last || (early && !sent_early && start.elapsed() >= EARLY && !part.slides.is_empty()) {
                     sent_early = true;
                     let next = Batch { generation, cursors: vec![], slides: vec![], warnings: vec![], owners: HashMap::new(), done: false };
                     let batch = Batch { done: last, ..std::mem::replace(&mut part, next) };
@@ -292,9 +317,13 @@ impl Search {
                     && (self.home.is_none() || s.viewable_website_post_url.is_empty() || self.seen.insert(s.viewable_website_post_url.clone()))
             })
             .collect();
-        // A pool keeps its own order.
-        if sites::pool_id(&self.text).is_none() {
-            sort_slides(&mut fresh, sort_method(&self.text));
+        // A pool keeps its own order; For you has its own (algorithms 24), and no favorites.
+        if let Some(rank) = &self.rank {
+            fresh.retain(|s| !rank.skip.contains(&s.key()));
+            fresh.sort_by(|a, b| rank.worth(b).total_cmp(&rank.worth(a)));
+        } else if sites::pool_id(&self.text).is_none() {
+            let sort = if self.cfg.hot_rank && self.text.contains("hot:") { Sort::Hot } else { sort_method(&self.text) };
+            sort_slides(&mut fresh, sort);
         }
         if !batch.owners.is_empty() {
             fresh = spread(fresh, &batch.owners);
@@ -312,7 +341,8 @@ impl Search {
 
 /// The followed search a post came from: in `~a ~b …` the word among its tags.
 fn owner(query: &str, slide: &Slide) -> String {
-    let words: Vec<&str> = query.split_whitespace().collect();
+    // The order and age words after them (Hottest from follows) aren't searches of their own.
+    let words: Vec<&str> = query.split_whitespace().filter(|w| !w.contains(':')).collect();
     let any_of: Vec<&str> = words.iter().filter_map(|w| w.strip_prefix('~')).collect();
     if any_of.is_empty() || any_of.len() != words.len() {
         return query.to_string();
@@ -352,6 +382,15 @@ pub enum Sort {
     OldestFirst,
     ScoreDesc,
     ScoreAsc,
+    /// Algorithms (27): Hottest by e621's hot reckoning.
+    Hot,
+}
+
+/// Algorithms (27): e621's hot reckoning (its post.rb, compute_hotness): the score's tens, and five days of age
+/// weigh as much as one of them.
+pub fn hotness(slide: &Slide) -> f64 {
+    let score = slide.score as f64;
+    score.signum() * score.abs().max(1.0).log10() + slide.timestamp() as f64 / 432_000.0
 }
 
 pub fn sort_method(text: &str) -> Sort {
@@ -375,6 +414,7 @@ pub fn sort_slides(slides: &mut [Slide], sort: Sort) {
         Sort::OldestFirst => slides.sort_by_cached_key(|s| s.timestamp()),
         Sort::ScoreDesc => slides.sort_by_key(|s| std::cmp::Reverse(s.score)),
         Sort::ScoreAsc => slides.sort_by_key(|s| s.score),
+        Sort::Hot => slides.sort_by(|a, b| hotness(b).total_cmp(&hotness(a))),
     }
 }
 
@@ -425,7 +465,7 @@ async fn fetch_page(engine: &Engine, cfg: &Config, mut cursor: Cursor, text: &st
         parsed
     }) {
         Ok((mut slides, count)) => {
-            let limit = site.page_limit();
+            let limit = cursor.limit;
             cursor.page += 1;
             cursor.exhausted = match &cursor.pool {
                 Some(pool) => cursor.page * limit >= pool.post_ids.len(),
@@ -458,6 +498,177 @@ pub async fn first_slide(engine: &Engine, sites: Vec<Site>, text: &str) -> Optio
         None
     })
     .await
+}
+
+/// Algorithms (24): what the For you page is ordered by: each tag's weight, and the posts that are favorites already.
+pub struct Ranking {
+    pub weights: HashMap<String, f32>,
+    pub skip: HashSet<(String, String)>,
+}
+
+impl Ranking {
+    /// A post's worth: its tags' weights, less for one with very many tags, and a little for its score.
+    pub fn worth(&self, slide: &Slide) -> f32 {
+        let tags: Vec<&str> = slide.tags.split_whitespace().collect();
+        let sum: f32 = tags.iter().filter_map(|t| self.weights.get(*t)).sum();
+        sum / (tags.len().max(1) as f32).sqrt() + 0.3 * (1.0 + slide.score.max(0) as f32).log10()
+    }
+}
+
+/// About how many posts e621 has, for how rare a tag is there.
+const E621_POSTS: f64 = 5_000_000.0;
+/// The For you page's candidates: the strongest tags e621 is asked about, 100 a request. Measured 30.11.2026: from 200
+/// the search still had tags on most posts, and from 400 it found only a narrow part of the favorites.
+const FOR_YOU_CANDIDATES: usize = 300;
+/// The For you page's search: so many tags (with order:score and date:3days, within e621's 40)...
+pub const FOR_YOU_TAGS: usize = 38;
+/// ...and so many posts a page (e621's most), so the order has more than the most popular hundred to choose from.
+const FOR_YOU_PAGE: usize = 320;
+/// The taste a word of a saved search (keys 1–0) adds: about ten new favorites of an artist. Measured 30.11.2026 with
+/// the search history too (10 a search, halving every 25): that narrowed the page to one kind, so it was left out.
+const SAVED_TASTE: f32 = 30.0;
+/// For you tries out one other tag of the favorites at a time (settings.json forYouTrial: its tag, the days it was
+/// shown, and the tags liked and not): a favorite with it makes it liked (as much taste as a saved search's word), and
+/// when it has been shown on TRIAL_DAYS days without one, it is not liked and not tried again (the user's idea).
+pub const TRIAL_DAYS: usize = 3;
+/// A tag on trial: so many of its best posts of the month...
+const TRIAL_PAGE: usize = 8;
+/// ...and so many posts on e621, so that the month has some and it isn't as common as most posts' tags.
+const TRIAL_POSTS: std::ops::RangeInclusive<f64> = 1_000.0..=200_000.0;
+
+/// Algorithms (24): the For you page from the favorites' taste, and the saved searches' words (SAVED_TASTE each).
+/// e621 tells how many posts the strongest tags have
+/// (tags.json; a tag e621 doesn't have is left out), and the search asks for the last three days' best
+/// (`~a ~b … order:score date:3days`) of the tags the favorites have most often compared with e621 (taste per post).
+/// A tag that most posts have would turn it into e621's overall best (measured 30.11.2026: 95 of 100). What you follow
+/// on e621 comes too: the reading list's last three days, and a tag on trial (TRIAL_DAYS). The order weighs each tag
+/// by its taste times how rare it is on e621, and a followed word or the tag on trial as much as the heaviest tag.
+/// Answers with Msg::ForYou.
+pub fn for_you(engine: &Engine, tx: Sender<Msg>, generation: u64, taste: Vec<(String, f32)>, skip: HashSet<(String, String)>, blacklist: HashSet<String>) {
+    let engine = engine.clone();
+    engine.rt.clone().spawn(async move {
+        let trial = engine.store.get("forYouTrial").filter(Value::is_object).unwrap_or_default();
+        let (liked, disliked) = (listed(&trial, "liked"), listed(&trial, "disliked"));
+        let saved = engine.store.get("quickSearches").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        let taste = with_saved(taste, saved.iter().filter_map(|q| q["tags"].as_str()).flat_map(tag_words).chain(liked.iter().cloned()).collect());
+        let ranked: Vec<(String, f32)> = taste.into_iter().filter(|(t, _)| !blacklist.contains(t) && !t.contains(':')).collect();
+        let (strongest, rest) = ranked.split_at(ranked.len().min(FOR_YOU_CANDIDATES));
+        // What could be tried out: the tags with no say otherwise, in two favorites or so at least.
+        let rest: Vec<(String, f32)> = rest.iter().filter(|(t, w)| *w >= 2.0 && !liked.contains(t) && !disliked.contains(t)).cloned().collect();
+        let strongest = strongest.to_vec();
+        let mut counts: HashMap<String, f64> = HashMap::new();
+        for chunk in strongest.chunks(100) {
+            let list = urlencoding::encode(&chunk.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(",")).into_owned();
+            match super::downloads::e621_json(&engine, &format!("/tags.json?limit=320&search%5Bname%5D={list}")).await {
+                Ok(tags) => counts.extend(tags.as_array().into_iter().flatten().filter_map(|t| Some((t["name"].as_str()?.to_string(), t["post_count"].as_f64()?)))),
+                Err(e) => {
+                    let _ = tx.send(Msg::Notice(format!("For you couldn't ask e621 about your tags ({e}).")));
+                    return engine.wake();
+                }
+            }
+        }
+        let (mut queries, mut weights, tags) = for_you_plan(strongest, &counts);
+        let follows: Vec<(String, Vec<Site>)> = reading_list(&engine.store).into_iter().filter(|(_, sites)| sites.contains(&Site::E621)).map(|(tags, _)| (tags, vec![Site::E621])).collect();
+        let heaviest = weights.values().fold(0.0f32, |a, w| a.max(*w));
+        weights.extend(follows.iter().filter(|(t, _)| !t.contains(char::is_whitespace)).map(|(t, _)| (t.clone(), heaviest)));
+        queries.extend(Search::many_with(0, &follows, &engine.store, "date:3days").cursors.into_iter().filter_map(|c| c.query));
+        let trying = match trial_tag(&trial, &chrono::Local::now().date_naive().to_string()) {
+            Some(tag) => Some(tag),
+            None => pick_trial(&engine, &rest).await,
+        };
+        weights.extend(trying.iter().map(|t| (t.clone(), heaviest)));
+        let _ = tx.send(Msg::ForYou { generation, queries, ranking: Arc::new(Ranking { weights, skip }), tags, trial: trying });
+        engine.wake();
+    });
+}
+
+/// A tag to try out on For you: of 20 drawn at random by taste, the one the favorites have most often compared with
+/// e621, among those with TRIAL_POSTS posts there. None when e621 can't be asked or none fits.
+async fn pick_trial(engine: &Engine, rest: &[(String, f32)]) -> Option<String> {
+    use rand::seq::SliceRandom;
+    let drawn: Vec<&(String, f32)> = rest.choose_multiple_weighted(&mut rand::thread_rng(), 20, |t| t.1 as f64).ok()?.collect();
+    let list = urlencoding::encode(&drawn.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().join(",")).into_owned();
+    let tags = super::downloads::e621_json(engine, &format!("/tags.json?limit=320&search%5Bname%5D={list}")).await.ok()?;
+    let posts: HashMap<&str, f64> = tags.as_array()?.iter().filter_map(|t| Some((t["name"].as_str()?, t["post_count"].as_f64()?))).collect();
+    drawn.into_iter().filter_map(|(tag, taste)| posts.get(tag.as_str()).filter(|n| TRIAL_POSTS.contains(*n)).map(|n| (tag, *taste as f64 / n))).max_by(|a, b| a.1.total_cmp(&b.1)).map(|(tag, _)| tag.clone())
+}
+
+/// The names under `key` in forYouTrial.
+fn listed(trial: &Value, key: &str) -> HashSet<String> {
+    trial[key].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect()
+}
+
+fn push(trial: &mut Value, key: &str, item: &str) {
+    match trial[key].as_array_mut() {
+        Some(list) => list.push(Value::from(item)),
+        None => trial[key] = serde_json::json!([item]),
+    }
+}
+
+/// The tag on trial now, unless it has been shown on TRIAL_DAYS days before today.
+pub fn trial_tag(trial: &Value, today: &str) -> Option<String> {
+    let before = trial["days"].as_array().map_or(0, |days| days.iter().filter(|d| d.as_str() != Some(today)).count());
+    trial["tag"].as_str().filter(|_| before < TRIAL_DAYS).map(String::from)
+}
+
+/// forYouTrial after For you was shown trying `tag` today: a tag that gave way without a favorite was not liked.
+pub fn trial_shown(mut trial: Value, tag: Option<&str>, today: &str) -> Value {
+    if !trial.is_object() {
+        trial = serde_json::json!({});
+    }
+    if trial["tag"].as_str() != tag {
+        if let Some(old) = trial["tag"].as_str().map(String::from) {
+            push(&mut trial, "disliked", &old);
+        }
+        trial["tag"] = Value::from(tag);
+        trial["days"] = serde_json::json!([]);
+    }
+    if tag.is_some() && !trial["days"].as_array().is_some_and(|days| days.iter().any(|d| d == today)) {
+        push(&mut trial, "days", today);
+    }
+    trial
+}
+
+/// forYouTrial after a favorite with these tags, if the tag on trial is among them: liked, and another is tried next.
+pub fn trial_faved(mut trial: Value, tags: &str) -> Option<Value> {
+    let tag = trial["tag"].as_str().filter(|t| tags.split_whitespace().any(|x| x == *t))?.to_string();
+    push(&mut trial, "liked", &tag);
+    trial["tag"] = Value::Null;
+    trial["days"] = serde_json::json!([]);
+    Some(trial)
+}
+
+/// A search's words that are tags: no metatags, exclusions or wildcards; `~` (any of) doesn't matter here.
+fn tag_words(text: &str) -> Vec<String> {
+    text.split_whitespace().filter(|w| !w.starts_with('-') && !w.contains([':', '*'])).map(|w| w.trim_start_matches('~').to_lowercase()).filter(|w| !w.is_empty()).collect()
+}
+
+/// The taste with SAVED_TASTE more for each of the saved searches' words, most first again.
+fn with_saved(taste: Vec<(String, f32)>, saved: HashSet<String>) -> Vec<(String, f32)> {
+    if saved.is_empty() {
+        return taste;
+    }
+    let mut all: HashMap<String, f32> = taste.into_iter().collect();
+    for word in saved {
+        *all.entry(word).or_default() += SAVED_TASTE;
+    }
+    let mut taste: Vec<(String, f32)> = all.into_iter().collect();
+    taste.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    taste
+}
+
+/// Algorithms (24): what For you's search was made of: each tag e621 knows as (tag, taste, posts there), the most taste
+/// per post first, so the search's tags come first.
+pub type ForYouTags = Vec<(String, f32, f64)>;
+
+/// The For you search (none without tags), the order's weights, and the tags it was made of, from the tags' taste
+/// and their posts on e621.
+fn for_you_plan(strongest: Vec<(String, f32)>, counts: &HashMap<String, f64>) -> (Vec<String>, HashMap<String, f32>, ForYouTags) {
+    let mut tags: ForYouTags = strongest.into_iter().filter_map(|(tag, taste)| counts.get(&tag).filter(|c| **c > 0.0).map(|c| (tag, taste, *c))).collect();
+    tags.sort_by(|a, b| (b.1 as f64 / b.2).total_cmp(&(a.1 as f64 / a.2)));
+    let queries = tags.chunks(FOR_YOU_TAGS).take(1).map(|c| format!("{} order:score date:3days", c.iter().map(|(t, ..)| format!("~{t}")).collect::<Vec<_>>().join(" "))).collect();
+    let weights = tags.iter().map(|(t, taste, c)| (t.clone(), taste * (E621_POSTS / c).ln().max(0.0) as f32)).collect();
+    (queries, weights, tags)
 }
 
 /// Adds the pool to settings.json → savedPools (last, as the newest; once).
@@ -580,6 +791,48 @@ mod tests {
         assert_eq!(order, ["a1", "b1", "c1", "a2", "a3"]);
     }
 
+    #[test]
+    fn for_you_searches_what_the_favorites_have_more_often_than_e621() {
+        // In most favorites but in most posts too, against in fewer favorites but rare; e621 doesn't know the third.
+        let taste = vec![("common".to_string(), 312.0), ("rare".to_string(), 84.0), ("nonesuch".to_string(), 50.0)];
+        let counts = HashMap::from([("common".to_string(), 2_090_810.0), ("rare".to_string(), 23_155.0)]);
+        let (queries, weights, tags) = for_you_plan(taste, &counts);
+        assert_eq!(queries, ["~rare ~common order:score date:3days"]);
+        assert_eq!(weights.len(), 2);
+        assert_eq!(tags.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["rare", "common"]);
+        // One search of FOR_YOU_TAGS tags at most, the rarest first; none without tags.
+        let taste: Vec<(String, f32)> = (0..50).map(|i| (format!("t{i}"), 1.0)).collect();
+        let counts: HashMap<String, f64> = (0..50).map(|i| (format!("t{i}"), 100.0 + i as f64)).collect();
+        let (queries, ..) = for_you_plan(taste, &counts);
+        assert_eq!(queries.len(), 1);
+        assert!(queries[0].starts_with("~t0 ~t1 "));
+        assert_eq!(queries[0].split(' ').count(), FOR_YOU_TAGS + 2);
+        assert!(for_you_plan(vec![], &counts).0.is_empty());
+        // A saved search's tag words add to the taste, once each, and the strongest come first again.
+        let saved: HashSet<String> = ["~B c -d rating:e g* c", "rare"].iter().flat_map(|q| tag_words(q)).collect();
+        assert_eq!(saved, HashSet::from(["b".to_string(), "c".to_string(), "rare".to_string()]));
+        let taste = with_saved(vec![("a".to_string(), 50.0), ("b".to_string(), 40.0)], saved);
+        assert_eq!(taste[0], ("b".to_string(), 40.0 + SAVED_TASTE));
+        assert_eq!(taste.len(), 4);
+    }
+
+    #[test]
+    fn a_tag_on_trial_is_liked_with_a_favorite_or_left_after_three_days() {
+        let mut trial = trial_shown(Value::Null, Some("a"), "2026-12-01");
+        trial = trial_shown(trial, Some("a"), "2026-12-01");
+        trial = trial_shown(trial, Some("a"), "2026-12-02");
+        trial = trial_shown(trial, Some("a"), "2026-12-03");
+        assert_eq!(trial_tag(&trial, "2026-12-03").as_deref(), Some("a"));
+        // Shown on three days before today: another one, and this one wasn't liked.
+        assert_eq!(trial_tag(&trial, "2026-12-04"), None);
+        trial = trial_shown(trial, Some("b"), "2026-12-04");
+        assert_eq!(listed(&trial, "disliked"), HashSet::from(["a".to_string()]));
+        assert!(trial_faved(trial.clone(), "x y").is_none());
+        let trial = trial_faved(trial, "x b y").expect("b is on trial");
+        assert_eq!(listed(&trial, "liked"), HashSet::from(["b".to_string()]));
+        assert_eq!(trial_tag(&trial, "2026-12-04"), None);
+    }
+
     fn id_owner(s: &Slide) -> String {
         s.id.as_str().unwrap_or("")[..1].to_string()
     }
@@ -599,6 +852,10 @@ mod tests {
         assert_eq!(list.iter().map(|s| s.md5.as_str()).collect::<String>(), "bca");
         sort_slides(&mut list, Sort::ScoreAsc);
         assert_eq!(list.iter().map(|s| s.md5.as_str()).collect::<String>(), "acb");
+        // Hot: five days younger weighs as much as ten times the score.
+        let mut hot = vec![slide("old", "2024-03-01T00:00:00Z", 1000), slide("new", "2024-03-06T00:00:00Z", 101), slide("newer", "2024-03-06T00:00:00Z", 99)];
+        sort_slides(&mut hot, Sort::Hot);
+        assert_eq!(hot.iter().map(|s| s.md5.as_str()).collect::<Vec<_>>(), ["new", "old", "newer"]);
     }
 
     #[test]
@@ -616,6 +873,10 @@ mod tests {
         let many: Vec<(String, Vec<Site>)> = (0..41).map(|n| (format!("t{n}"), vec![Site::E621])).chain([("x y".into(), vec![Site::E621])]).collect();
         let words: Vec<usize> = Search::many(1, &many, &store).cursors.iter().map(|c| c.query.as_deref().unwrap_or("").split(' ').count()).collect();
         assert_eq!(words, [2, 40, 1]);
+        // Hottest from follows (algorithms 25): the order and age after each, within e621's 40 words.
+        let hot: Vec<String> = Search::many_with(1, &many, &store, "order:score hot:week").cursors.iter().filter_map(|c| c.query.clone()).collect();
+        assert!(hot.iter().all(|q| q.ends_with(" order:score hot:week") && q.split(' ').count() <= 40), "{hot:?}");
+        assert_eq!(owner("~a ~b order:score hot:week", &post), "b");
         // Only a change in what it reads makes it another search.
         assert!(search.same_as(&Search::many(2, &reading_list(&store), &store)));
         store.data.lock().unwrap().insert("readingList".into(), serde_json::json!([{"tags": "a", "sites": ["E621"]}]));
