@@ -28,9 +28,8 @@ jobs:
           toolchain: 1.98.1
           components: clippy
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
-        with:
-          tool: cargo-audit
+      # install-action needs unzip, which the Windows runner no longer has (12.12.2026).
+      - run: cargo install cargo-audit --version 0.22.2 --locked
       - run: cargo audit
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
